@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>运维导航 · AIOps</title>
+<style>:root{color-scheme:light;font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color:#15263c;background:#f4f7fb;--line:#e1e8f1;--muted:#536479;--blue:#1c55bb}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0}button,input,select,summary{font:inherit;color:inherit}button,summary,select{cursor:pointer}button,input,select{min-width:0;padding:7px 10px;border:1px solid var(--line);border-radius:7px;background:#fff}button:hover,summary:hover{background:#edf4ff;border-color:#c0d5f7}button:disabled{opacity:.55;cursor:default}a{color:var(--blue)}:focus-visible{outline:2px solid #2764d4;outline-offset:2px}
+.layout{min-height:100vh;display:grid;grid-template-columns:218px minmax(0,1fr)}
+.platform-content{min-width:0}
+.top{height:58px;display:flex;align-items:center;justify-content:space-between;padding:0 clamp(14px,3vw,38px);border-bottom:1px solid var(--line);background:#fff}
+.breadcrumb{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:.9rem}
+.breadcrumb strong{color:#192c45}
+#account{color:var(--muted);font-size:.88rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#account:not(:empty){padding:4px 9px;background:#f0f4fa;border:1px solid var(--line);border-radius:6px}
+.platform-sidebar{
+  position:sticky;top:0;height:100vh;overflow:auto;
+  background:#fbfcfe;color:#293a51;border-right:1px solid #e2e8f1;
+  padding:0 13px 18px;scrollbar-width:thin
+}
+.sidebar-brand{
+  height:58px;display:flex;align-items:center;gap:10px;
+  padding:0 8px;margin-bottom:16px;border-bottom:1px solid #e8edf4
+}
+.brand-name{font-size:15px;font-weight:750;letter-spacing:-.025em;color:#142743}
+.brand-mark{
+  width:29px;height:29px;display:grid;place-items:center;border-radius:8px;
+  background:#1f4bb3;color:white;box-shadow:0 3px 6px #204cb32b
+}
+.brand-mark .nav-icon{width:18px;height:18px}
+.mobile-nav>summary{display:none}
+.platform-group{margin:0;padding:0}
+.platform-group+.platform-group{margin-top:12px;padding-top:11px;border-top:1px solid #e8edf4}
+.platform-group h2,.platform-group summary{
+  font-size:12px;font-weight:650;color:#50647e;margin:0;
+  padding:3px 8px 5px
+}
+.platform-group summary{display:flex;align-items:center;justify-content:space-between;list-style:none;border-radius:6px}
+.platform-group summary::-webkit-details-marker{display:none}
+.platform-group summary:hover{background:#eef3fb}
+.platform-group summary::after{
+  content:"";width:5px;height:5px;border-right:1.5px solid currentColor;
+  border-bottom:1.5px solid currentColor;transform:rotate(-45deg);margin-right:3px
+}
+.platform-group[open]>summary::after{transform:translateY(-1px) rotate(45deg)}
+.platform-group ul{list-style:none;margin:2px 0 0;padding:0;display:grid;gap:2px}
+.module-item{
+  min-height:34px;display:flex;align-items:center;gap:9px;padding:0 9px;
+  color:#475c75;border:1px solid transparent;border-radius:7px;font-size:13px;white-space:nowrap
+}
+.module-item .nav-icon{width:16px;height:16px;flex:none;color:#637b99}
+.module-item.current-module{color:#194796;background:#eaf1ff;border-color:#d2e0fa;font-weight:700}
+.current-module::after{
+  content:"";width:6px;height:6px;border-radius:50%;background:#2859bd;margin-left:auto;margin-right:2px
+}
+.current-module .nav-icon{color:#2354b1}
+
+main{width:100%;max-width:1600px;margin:0 auto;padding:24px clamp(14px,3vw,38px)}.hero,.section-heading,.dialog-head{display:flex;align-items:center;justify-content:space-between;gap:10px}.hero{margin-bottom:20px;flex-wrap:wrap}h1{font-size:clamp(1.65rem,3vw,2.1rem);letter-spacing:-.035em;margin:0}.hero p{margin:4px 0 0;color:var(--muted)}.page-actions,footer{display:flex;gap:8px;flex-wrap:wrap}.primary{background:#204cb3;border-color:#204cb3;color:white;font-weight:650}.primary:hover{background:#173f9d;border-color:#173f9d}
+.workspace-grid{display:grid;gap:16px;align-items:start}.bookmarks-column{display:grid;gap:14px;min-width:0}.workspace-panel{min-width:0;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:white}.workspace-panel h2{font-size:1.08rem;margin:0}.section-heading,.dialog-head{margin-bottom:11px}.section-heading button,.dialog-head button{padding:4px 8px}
+.filters{display:flex;flex-wrap:wrap;align-items:center;gap:7px}.search{order:-1;display:flex;align-items:center;gap:9px;width:100%;padding:0 9px;border:1px solid #cedbeb;border-radius:7px;background:#f6f9fd}.search input{width:100%;border:0;background:transparent}.search kbd{font-size:.8rem;color:var(--muted);border:1px solid var(--line);padding:0 5px;border-radius:4px}.owned-filter{order:1;color:var(--muted);white-space:nowrap}.owned-filter input{vertical-align:middle}#status{color:var(--muted);font-size:.85rem;margin:8px 0}.group+.group{margin-top:14px}.group h3{display:flex;align-items:center;gap:8px;font-size:.9rem;margin:0;background:#edf3fb;padding:6px 9px;border-radius:6px}.project-count{color:var(--muted);font-weight:400}
+.cards{display:grid}.card{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) auto;align-items:center;gap:8px;padding:8px 2px;border-bottom:1px solid var(--line)}.card:last-child{border-bottom:0}.card-top{display:flex;align-items:center;gap:8px;min-width:0}.service-icon{flex:0 0 29px;height:29px;display:grid;place-items:center;background:#eff4fc;color:#244c8c;border-radius:7px;font-size:.75rem;font-weight:700}.card-title{flex:1;min-width:0}.card-title a,.domain{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.card-title a{color:#15263c;text-decoration:none;font-weight:650}.card-title a:hover{text-decoration:underline;color:var(--blue)}.domain{font-size:.8rem;color:var(--muted)}.meta{display:flex;gap:5px;flex-wrap:wrap}.pill{font-size:.72rem;background:#eff3f8;color:#33475e;padding:2px 5px;border-radius:5px;overflow-wrap:anywhere}.prd{background:#fcebe6;color:#872d1d}.stg{background:#fff2d5;color:#694500}.dev{background:#e4f5ec;color:#145b3d}.favorite{border:0;color:#485d75;padding:2px 5px;font-size:1.15rem}.favorite[aria-pressed=true]{color:#885600}
+.entry-menu{position:relative}.entry-menu summary{list-style:none;border:1px solid var(--line);border-radius:6px;padding:1px 7px;font-size:1.1rem}.entry-menu summary::-webkit-details-marker{display:none}.card-actions{position:absolute;z-index:2;right:0;top:100%;width:max-content;padding:5px;background:white;border:1px solid var(--line);border-radius:8px;box-shadow:0 5px 14px #1b2f521f;display:grid;gap:3px}.card-actions button{border:0;text-align:left}.personal-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.personal-grid .cards{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px;max-height:148px;overflow:auto;padding:2px}.personal-grid h2 span{color:var(--blue)}.empty,.panel-empty{color:var(--muted);padding:9px 0;margin:0}
+.tools-column label{display:grid;gap:4px;margin-bottom:8px}.tools-column input,.tools-column select{width:100%}.tools-column h3{font-size:.95rem;margin:10px 0 3px}.tools-column p{margin:5px 0;color:var(--muted)}.tools-column p:empty{display:none}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 8px}footer{justify-content:flex-end;margin-top:9px}.bookmarklet{display:inline-block;margin:4px 0;color:var(--blue);font-weight:650}.error{color:#a32424!important}.order-row{display:flex;align-items:center;gap:6px;padding:4px 0}.order-row span{flex:1;overflow-wrap:anywhere}.order-row button{padding:3px 6px}
+
+@media(max-width:700px){
+  .layout{grid-template-columns:1fr}
+  .platform-sidebar{position:static;height:auto;overflow:visible;border:0;padding:0 12px}
+  .sidebar-brand{height:53px;margin:0;border:0}
+  .mobile-nav>summary{display:list-item;color:#3e536f;padding:3px 8px 10px;font-weight:650}
+  .mobile-nav>summary:hover{background:transparent}
+  .platform-nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;padding:4px 0 12px}
+  .platform-group+.platform-group{margin-top:0;padding-top:0;border-top:0}
+  .personal-grid{grid-template-columns:1fr}
+  .card{grid-template-columns:minmax(0,1fr) auto}
+  .card .meta{grid-row:2}
+  .card .entry-menu{grid-row:1;grid-column:2}
+}
+
+.tools-column dialog.workspace-panel{margin:auto;width:min(530px,calc(100% - 28px));max-height:calc(100dvh - 32px);overflow:auto;padding:22px;border-color:#cad9ec;border-radius:14px;color:#15263c;box-shadow:0 20px 60px #101c3033}
+.tools-column dialog::backdrop{background:#101c3070}
+.tools-column .dialog-head{margin-bottom:15px;padding-bottom:11px;border-bottom:1px solid var(--line)}
+.tools-column .close-panel{min-width:29px;font-size:1.15rem;line-height:1.1;color:var(--muted)}
+body:has(dialog[open]){overflow:hidden}
+
+.quick-link{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;border:1px solid var(--line);border-radius:7px;padding:3px 7px 3px 4px;color:inherit;text-decoration:none}
+.quick-link:hover{background:#edf4ff;border-color:#c0d5f7}.quick-link .service-icon{flex-basis:21px;height:21px;border-radius:5px;font-size:.65rem}.quick-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+</style>
+
+</head>
+<body>
+<div class="layout">
+<aside class="platform-sidebar" aria-label="SRCG AI Ops">
+  <div class="sidebar-brand"><span class="brand-mark" aria-hidden="true"><svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16l5-8 4 5 4-7 5 10"/><path d="M4 20h16"/></svg></span><span class="brand-name">SRCG AI Ops</span></div>
+  <details class="mobile-nav" open>
+    <summary>平台功能</summary>
+    <nav class="platform-nav" aria-label="AIOps 功能导航">
+    <details class="platform-group" open>
+        <summary>运维服务</summary>
+        <ul>
+        <li><span class="module-item current-module" aria-current="page"><svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4h12v16l-6-4-6 4z"/></svg><span>运维导航</span></span></li>
+        <li><span class="module-item" aria-disabled="true" title="模块页面待接入"><svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8m-8 3h5"/></svg><span>Agent Chat</span></span></li>
+        <li><span class="module-item" aria-disabled="true" title="模块页面待接入"><svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="13" rx="2"/><path d="M9 8h6m-6 4h4m2 5v4l2-1 2 1v-5"/></svg><span>SSL 证书管理</span></span></li>
+        <li><span class="module-item" aria-disabled="true" title="模块页面待接入"><svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v5c0 5-4 8-8 10-4-2-8-5-8-10V6z"/><path d="M9 12l2 2 4-4"/></svg><span>WAF 管理器</span></span></li>
+      </ul>
+      </details>
+    <details class="platform-group" open>
+        <summary>监控告警</summary>
+        <ul>
+        <li><span class="module-item" aria-disabled="true" title="模块页面待接入"><svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/></svg><span>集群状态</span></span></li>
+        <li><span class="module-item" aria-disabled="true" title="模块页面待接入"><svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-6 4 12 3-6h4"/></svg><span>AWS Health</span></span></li>
+        <li><span class="module-item" aria-disabled="true" title="模块页面待接入"><svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M6 10a6 6 0 0112 0v5l2 2H4l2-2zM10 20h4"/></svg><span>告警中心</span></span></li>
+      </ul>
+      </details>
+    <details class="platform-group" open>
+        <summary>成本分析</summary>
+        <ul>
+        <li><span class="module-item" aria-disabled="true" title="模块页面待接入"><svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M15 8h-4a2 2 0 000 4h2a2 2 0 010 4H9m3-10v12"/></svg><span>成本概览</span></span></li>
+        <li><span class="module-item" aria-disabled="true" title="模块页面待接入"><svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16h16M8 16v-4m5 4V8m5 8V6"/></svg><span>成本浏览器</span></span></li>
+        <li><span class="module-item" aria-disabled="true" title="模块页面待接入"><svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9h9A9 9 0 1012 3z"/><path d="M16 3.9a9 9 0 014.1 4.1H16z"/></svg><span>RI/SP 情况</span></span></li>
+        <li><span class="module-item" aria-disabled="true" title="模块页面待接入"><svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l5-5 4 3 7-8m-5 0h5v5"/></svg><span>单位成本</span></span></li>
+      </ul>
+      </details>
+      <section class="platform-group"><h2>管理后台</h2></section>
+    </nav>
+  </details>
+</aside>
+<div class="platform-content">
+<header class="top"><div class="breadcrumb"><span>运维服务</span><span aria-hidden="true">/</span><strong>运维导航</strong></div><span id="account"></span></header>
+<main>
+  <div class="hero">
+    <div><h1 id="heading">运维导航</h1><p>查找各项目的监控、发布和运维入口。</p></div>
+    <div class="page-actions"><button id="focus-import" type="button" aria-controls="browser" aria-haspopup="dialog">导入 / 导出</button><button id="focus-editor" type="button" aria-controls="editor" aria-haspopup="dialog" class="primary">＋ 添加书签</button></div>
+  </div>
+
+
+  <div class="workspace-grid">
+    <div class="bookmarks-column">
+      <div class="personal-grid">
+        <section class="workspace-panel"><h2><span aria-hidden="true">☆</span> 我的收藏</h2><div id="favorites"></div></section>
+        <section class="workspace-panel"><h2><span aria-hidden="true">◷</span> 最近浏览</h2><div id="recent"></div></section>
+      </div>
+      <section class="all-bookmarks workspace-panel" aria-labelledby="all-title">
+        <div class="section-heading"><h2 id="all-title">全部书签</h2><button id="focus-order" type="button" aria-controls="reorder" aria-haspopup="dialog">项目排序</button></div>
+  <div class="filters">
+    <select id="projects" aria-label="项目"><option value="">全部项目</option></select>
+    <label class="owned-filter"><input type="checkbox" id="owned"> 我添加的</label>
+    <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="搜索名称、域名、项目或标签" aria-label="搜索书签"><kbd>/</kbd></label>
+    <select id="environment" aria-label="环境"><option value="">全部环境</option><option value="dev">DEV</option><option value="stg">STG</option><option value="prd">PRD</option></select>
+    <select id="service" aria-label="服务类型"><option value="">全部服务</option></select>
+    <select id="visibility" aria-label="可见性"><option value="">全部可见性</option><option value="public">公开</option><option value="private">私有</option></select>
+  </div>
+  <p id="status" role="status" aria-live="polite"></p>
+        <div id="results"></div>
+      </section>
+
+
+    </div>
+    <div class="tools-column">
+      <dialog id="editor" class="workspace-panel"  aria-labelledby="editor-title"><form id="bookmark-form">
+  <div class="dialog-head"><h2 id="editor-title">添加书签</h2><button type="button" class="close-panel" aria-label="关闭">×</button></div>
+  <label>名称<input name="title" required maxlength="200" placeholder="例如 Wallpaper Grafana"></label>
+  <label>网页地址<input name="url" type="url" required maxlength="4096" placeholder="https://grafana.example.com"></label>
+  <div class="form-grid">
+    <label>项目<input name="project" list="project-options" required maxlength="100" placeholder="例如 Wallpaper 或 IAFD"></label>
+    <label>环境<select name="environment"><option value="dev">DEV</option><option value="stg">STG</option><option value="prd">PRD</option></select></label>
+    <label>服务类型<input name="service" list="service-options" required maxlength="100" placeholder="选择或输入服务类型"></label>
+    <label>可见性<select name="visibility"><option value="private">私有 · 仅自己</option><option value="public">公开 · AIOps 登录用户</option></select></label>
+  </div>
+  <label>标签<input name="tags" placeholder="用逗号分隔，例如 告警, 发布"></label>
+  <p class="error" role="alert"></p>
+  <footer><button type="button" id="reset-editor">清空表单</button><button class="primary" type="submit">保存书签</button></footer>
+</form></dialog>
+      <dialog id="reorder" class="workspace-panel"  aria-labelledby="order-title">
+  <div class="dialog-head"><h2 id="order-title">项目显示顺序</h2><button type="button" class="close-panel" aria-label="关闭">×</button></div>
+  <div id="order-list"></div><p class="error" role="alert"></p>
+  <footer><button id="save-order" type="button" class="primary">保存顺序</button></footer>
+</dialog>
+        <dialog id="browser" class="browser-panel workspace-panel" aria-labelledby="browser-title">
+    <section aria-labelledby="browser-title">
+      <div class="dialog-head"><h2 id="browser-title">浏览器书签</h2><button type="button" class="close-panel" aria-label="关闭">×</button></div>
+        <p>快速收藏当前网页需要连接 AIOps 服务。</p><h3>导入书签 HTML</h3>
+  <form id="import-form">
+    <label>浏览器导出的 HTML 文件<input name="file" type="file" accept=".html,.htm" required></label>
+    <div class="form-grid">
+      <label>默认项目<input name="project" list="project-options" required maxlength="100"></label>
+      <label>默认环境<select name="environment"><option value="dev">DEV</option><option value="stg">STG</option><option value="prd">PRD</option></select></label>
+      <label>默认服务类型<input name="service" list="service-options" value="其他" required maxlength="100"></label>
+    </div>
+    <p>导入的书签默认为私有。来自本页导出文件的项目、环境和服务类型会自动恢复。</p>
+    <p class="error" role="alert"></p>
+    <footer><button type="button" id="export">导出我的书签</button><button type="submit" class="primary">开始导入</button></footer>
+  </form>
+
+    </section></dialog>
+    </div>
+  </div>
+</main>
+</div>
+</div>
+
+<datalist id="project-options"></datalist><datalist id="service-options"></datalist>
+<script>const byId = (id) => document.getElementById(id);
+const status = byId("status");
+const form = byId("bookmark-form");
+const importer = byId("import-form");
+const reorder = byId("reorder");
+const filters = ["search", "environment", "service", "visibility"].map(byId);
+const compactViewport = matchMedia("(max-width: 700px)");
+const platformNav = document.querySelector(".mobile-nav");
+const fitPlatformNav = () => { platformNav.open = !compactViewport.matches; };
+fitPlatformNav();
+compactViewport.addEventListener("change", fitPlatformNav);
+const knownServices = ["Grafana", "Prometheus", "Argo CD", "Alertmanager", "CloudWatch", "Kibana", "Jenkins", "其他"];
+let state;
+let project = "";
+let editing = "";
+let order = [];
+
+function make(tag, label = "", className = "") {
+  const element = document.createElement(tag);
+  element.textContent = label;
+  element.className = className;
+  return element;
+}
+function button(label, action, className = "") {
+  const element = make("button", label, className);
+  element.type = "button";
+  element.addEventListener("click", action);
+  return element;
+}
+async function api(path = "", method = "GET", body) {
+  const storageKey = "aiops-navigation-preview";
+  const saved = localStorage.getItem(storageKey);
+  const data = saved ? JSON.parse(saved) : {"username":"离线演示","bookmarks":[{"project":"Wallpaper","environment":"prd","service":"Grafana","title":"服务仪表盘","url":"https://grafana.wallpaper-prd.example.com/","visibility":"public","tags":["监控","SLO"],"id":"demo-0","owned":true},{"project":"Wallpaper","environment":"stg","service":"Prometheus","title":"指标查询","url":"https://prometheus.wallpaper-stg.example.com/","visibility":"public","tags":["监控"],"id":"demo-1","owned":true},{"project":"Wallpaper","environment":"dev","service":"Argo CD","title":"应用发布","url":"https://argocd.wallpaper-dev.example.com/","visibility":"private","tags":["发布"],"id":"demo-2","owned":true},{"project":"Wallpaper","environment":"prd","service":"Kibana","title":"应用日志","url":"https://kibana.wallpaper-prd.example.com/","visibility":"public","tags":["日志"],"id":"demo-3","owned":true},{"project":"IAFD","environment":"prd","service":"Argo CD","title":"应用发布","url":"https://argocd.iafd-prd.example.com/","visibility":"public","tags":["发布"],"id":"demo-4","owned":true},{"project":"IAFD","environment":"dev","service":"Grafana","title":"开发环境仪表盘","url":"https://grafana.iafd-dev.example.com/","visibility":"private","tags":["监控"],"id":"demo-5","owned":true},{"project":"IAFD","environment":"stg","service":"Alertmanager","title":"告警规则","url":"https://alertmanager.iafd-stg.example.com/","visibility":"public","tags":["告警"],"id":"demo-6","owned":true},{"project":"Shared Platform","environment":"prd","service":"Prometheus","title":"基础设施指标","url":"https://prometheus.shared-platform-prd.example.com/","visibility":"public","tags":["监控"],"id":"demo-7","owned":true},{"project":"Shared Platform","environment":"stg","service":"Grafana","title":"平台仪表盘","url":"https://grafana.shared-platform-stg.example.com/","visibility":"public","tags":["监控"],"id":"demo-8","owned":true}],"preferences":{"favorites":["demo-0","demo-4","demo-7"],"recent":["demo-2","demo-6","demo-1"],"order":["Wallpaper","IAFD","Shared Platform"]}};
+  if (method === "GET") return data;
+  const id = path.split("/").at(-1);
+  const pref = data.preferences;
+  let result = {};
+  function add(item, existingId) {
+    const url = usableUrl(item.url);
+    if (!url || !item.title.trim() || !item.project.trim() || !item.service.trim()) throw new Error("请填写有效的名称、HTTP 或 HTTPS 地址、项目和服务。");
+    if (data.bookmarks.some(entry => entry.id !== existingId && entry.project.toLowerCase() === item.project.toLowerCase() && entry.environment === item.environment && entry.url === url.href)) return false;
+    const entry = { ...item, id: existingId || (Date.now().toString(36) + Math.random().toString(36)), url: url.href, owned: true };
+    data.bookmarks = [...data.bookmarks.filter(bookmark => bookmark.id !== existingId), entry];
+    return true;
+  }
+  if (path === "/import") {
+    const added = body.filter(item => add(item)).length;
+    result = { added, skipped: body.length - added };
+  } else if (path.startsWith("/bookmarks")) {
+    if (method === "DELETE") {
+      data.bookmarks = data.bookmarks.filter(item => item.id !== id);
+      pref.favorites = pref.favorites.filter(value => value !== id);
+      pref.recent = pref.recent.filter(value => value !== id);
+    } else if (!add(body, method === "PUT" ? id : undefined)) throw new Error("该项目和环境已收藏此链接。");
+  } else if (path === "/preferences/order") pref.order = body;
+  else if (path.startsWith("/preferences/favorite/")) {
+    pref.favorites = pref.favorites.filter(value => value !== id);
+    if (body.enabled) pref.favorites.unshift(id);
+  } else if (path.startsWith("/preferences/visit/")) pref.recent = [id, ...pref.recent.filter(value => value !== id)].slice(0, 50);
+  localStorage.setItem(storageKey, JSON.stringify(data));
+  return result;
+}
+async function refresh(message = "") {
+  state = await api();
+  byId("account").textContent = state.username;
+  if (project && !state.bookmarks.some((item) => item.project === project)) project = "";
+  render(message);
+}
+async function modify(path, method, body, message) {
+  try {
+    await api(path, method, body);
+    await refresh(message);
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+function projects() {
+  const names = new Set(state.bookmarks.map((item) => item.project));
+  return [...state.preferences.order.filter((name) => names.delete(name)), ...[...names].sort((a, b) => a.localeCompare(b))];
+}
+function populate(id, values) {
+  byId(id).replaceChildren(...values.map((value) => new Option(value, value)));
+}
+function render(message = "") {
+  if (!state) return;
+  const names = projects();
+  const { bookmarks, preferences } = state;
+  const services = [...new Set(bookmarks.map((item) => item.service))].sort();
+  const [search, environment, service, visibility] = filters.map((filter) => filter.value);
+  populate("project-options", names);
+  populate("service-options", [...new Set([...knownServices, ...services])]);
+  byId("service").replaceChildren(new Option("全部服务", ""), ...services.map((name) => new Option(name)));
+  byId("service").value = services.includes(service) ? service : "";
+  order = [...order.filter((name) => names.includes(name)), ...names.filter((name) => !order.includes(name))];
+  renderOrder();
+  const projectFilter = byId("projects");
+  projectFilter.replaceChildren(new Option("全部项目", ""), ...names.map((name) => new Option(name, name)));
+  projectFilter.value = project;
+
+  const terms = search.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const visible = bookmarks.filter((item) => {
+    const text = [item.title, item.url, item.project, item.service, ...item.tags].join(" ").toLowerCase();
+    return (!project || item.project === project) &&
+      (!byId("owned").checked || item.owned) &&
+      (!environment || item.environment === environment) &&
+      (!byId("service").value || item.service === service) &&
+      (!visibility || item.visibility === visibility) &&
+      terms.every((term) => text.includes(term));
+  });
+  status.textContent = message || (visible.length ? visible.length + " 个书签" : "");
+  const visibleById = new Map(visible.map((item) => [item.id, item]));
+  for (const [id, items, empty] of [
+    ["favorites", preferences.favorites, "暂无符合条件的收藏"],
+    ["recent", preferences.recent, "暂无符合条件的浏览记录"],
+  ]) {
+    const entries = items.map((item) => visibleById.get(item)).filter(Boolean);
+    byId(id).replaceChildren(entries.length ? cards(entries, true) : make("p", empty, "panel-empty"));
+  }
+  const results = byId("results");
+  results.replaceChildren();
+  if (!visible.length) {
+    results.append(make("div", bookmarks.length ? "没有符合条件的书签。" : "还没有书签。可添加一个链接，或导入浏览器书签。", "empty"));
+  } else if (project) {
+    results.append(cards(visible));
+  } else {
+    for (const name of names) {
+      const entries = visible.filter((item) => item.project === name);
+      if (!entries.length) continue;
+      const group = make("section", "", "group");
+      const heading = make("h3", name);
+      heading.append(make("span", String(entries.length), "project-count"));
+      group.append(heading, cards(entries));
+      results.append(group);
+    }
+  }
+}
+function cards(entries, compact = false) {
+  const grid = make("div", "", "cards");
+  for (const item of entries) {
+    const selected = state.preferences.favorites.includes(item.id);
+    const entry = make("article", "", "card");
+    const top = make("div", "", "card-top");
+    const title = make("div", "", "card-title");
+    const link = make("a", item.title);
+    link.href = item.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    const recordVisit = () => modify("/preferences/visit/" + item.id, "PUT");
+    link.addEventListener("click", recordVisit);
+    link.addEventListener("auxclick", (event) => { if (event.button === 1) recordVisit(); });
+    if (compact) {
+      const icon = make("span", item.service.slice(0, 2).toUpperCase(), "service-icon");
+      icon.setAttribute("aria-hidden", "true");
+      link.className = "quick-link";
+      link.title = item.project + " · " + item.title + " · " + new URL(item.url).host;
+      link.replaceChildren(icon, make("span", item.title, "quick-label"));
+      grid.append(link);
+      continue;
+    }
+    title.append(link, make("span", new URL(item.url).host, "domain"));
+    const star = button(selected ? "★" : "☆", () =>
+      modify("/preferences/favorite/" + item.id, "PUT", { enabled: !selected }), "favorite");
+    star.setAttribute("aria-label", selected ? "取消收藏 " + item.title : "收藏 " + item.title);
+    star.setAttribute("aria-pressed", String(selected));
+    top.append(make("span", item.service.slice(0, 2).toUpperCase(), "service-icon"), title, star);
+
+    const meta = make("div", "", "meta");
+    meta.append(make("span", item.environment.toUpperCase(), "pill " + item.environment),
+      make("span", item.service, "pill"), make("span", item.visibility === "public" ? "公开" : "私有", "pill"));
+    for (const tag of item.tags) meta.append(make("span", "#" + tag, "pill"));
+
+    const actions = make("div", "", "card-actions");
+    actions.append(button("复制链接", async () => {
+      try { await navigator.clipboard.writeText(item.url); status.textContent = "已复制链接。"; }
+      catch { status.textContent = "无法访问剪贴板，可从书签标题复制链接地址。"; }
+    }));
+    if (item.owned) {
+      actions.append(button("编辑", () => edit(item)), button("删除", () => {
+        if (window.confirm("删除「" + item.title + "」？")) modify("/bookmarks/" + item.id, "DELETE", undefined, "已删除书签。");
+      }));
+    }
+    const menu = make("details", "", "entry-menu");
+    const trigger = make("summary", "⋯");
+    trigger.setAttribute("aria-label", item.title + "的更多操作");
+    menu.append(trigger, actions);
+    entry.append(top, meta, menu);
+    grid.append(entry);
+  }
+  return grid;
+}
+function edit(item = {}, focus = true) {
+  editing = item.id || "";
+  form.reset();
+  byId("editor-title").textContent = editing ? "编辑书签" : "添加书签";
+  form.querySelector(".error").textContent = "";
+  const values = { title: "", url: "", project, environment: "dev", service: "", visibility: "private", ...item, tags: (item.tags || []).join(", ") };
+  for (const field of form.querySelectorAll("[name]")) field.value = values[field.name];
+  if (focus) showTool("editor", form.elements.title);
+}
+async function submit(control, action) {
+  const errorBox = control.querySelector(".error");
+  const submitButton = control.querySelector('button[type="submit"]');
+  errorBox.textContent = "";
+  submitButton.disabled = true;
+  try { await action(Object.fromEntries(new FormData(control))); }
+  catch (error) { errorBox.textContent = error.message; }
+  finally { submitButton.disabled = false; }
+}
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  submit(form, async (values) => {
+    values.tags = [...new Set(values.tags.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean))];
+    await api(editing ? "/bookmarks/" + editing : "/bookmarks", editing ? "PUT" : "POST", values);
+    edit({}, false);
+    await refresh("已保存书签。").catch((error) => { status.textContent = error.message; });
+  });
+});
+
+function usableUrl(value) {
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password && url.href.length <= 4096 ? url : null;
+  } catch { return null; }
+}
+function inferredService(url, title) {
+  const text = url.hostname + " " + title;
+  return knownServices.find((name) => name !== "其他" &&
+    text.toLowerCase().replaceAll(/[^a-z0-9]/g, "").includes(name.toLowerCase().replaceAll(" ", "")));
+}
+importer.addEventListener("submit", (event) => {
+  event.preventDefault();
+  submit(importer, async ({ file, project: fallbackProject, environment, service }) => {
+    if (file.size > 5_000_000) throw new Error("请选择小于 5 MB 的书签文件。");
+    const template = document.createElement("template");
+    template.innerHTML = await file.text();
+    const links = [...template.content.querySelectorAll("a[href]")];
+    const entries = links.flatMap((link) => {
+      const url = usableUrl(link.getAttribute("href"));
+      if (!url) return [];
+      const title = (link.textContent.trim() || url.host).slice(0, 200);
+      const list = link.closest("dl");
+      const heading = list?.previousElementSibling;
+      const folder = (heading?.matches("h3") ? heading : heading?.querySelector("h3"))?.textContent.trim();
+      const savedEnvironment = link.dataset.environment;
+      return [{
+        title, url: url.href,
+        project: (link.dataset.project || folder || fallbackProject).slice(0, 100),
+        environment: ["dev", "stg", "prd"].includes(savedEnvironment) ? savedEnvironment : environment,
+        service: (link.dataset.service || inferredService(url, title) || service).slice(0, 100),
+        visibility: "private",
+        tags: (link.dataset.tags || "").split(",").map((tag) => tag.trim().slice(0, 40)).filter(Boolean).slice(0, 12),
+      }];
+    });
+    if (!entries.length) throw new Error("文件中没有可导入的 HTTP 或 HTTPS 链接。");
+    if (entries.length > 2000) throw new Error("每次最多导入 2000 个书签。");
+    const { added, skipped } = await api("/import", "POST", entries);
+    importer.elements.file.value = "";
+    await refresh("已导入 " + added + " 个书签，跳过 " + (skipped + links.length - entries.length) + " 个重复或无效链接。")
+      .catch((error) => { status.textContent = error.message; });
+  });
+});
+
+byId("export").addEventListener("click", () => {
+  const owned = state.bookmarks.filter((item) => item.owned);
+  if (!owned.length) {
+    importer.querySelector(".error").textContent = "没有自己添加的书签可导出。";
+    return;
+  }
+  const lines = ["<DL><p>"];
+  for (const name of projects()) {
+    const entries = owned.filter((item) => item.project === name);
+    if (!entries.length) continue;
+    lines.push("<DT>" + make("h3", name).outerHTML, "<DL><p>");
+    for (const item of entries) {
+      const link = make("a", item.title);
+      link.href = item.url;
+      Object.assign(link.dataset, { project: item.project, environment: item.environment, service: item.service, tags: item.tags.join(",") });
+      lines.push("<DT>" + link.outerHTML);
+    }
+    lines.push("</DL><p>");
+  }
+  lines.push("</DL><p>");
+  const content = '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n<TITLE>AIOps Bookmarks</TITLE>\n<H1>AIOps Bookmarks</H1>\n' + lines.join("\n");
+  const address = URL.createObjectURL(new Blob([content], { type: "text/html;charset=utf-8" }));
+  const download = make("a");
+  download.href = address;
+  download.download = "aiops-bookmarks.html";
+  download.click();
+  setTimeout(() => URL.revokeObjectURL(address), 1000);
+});
+
+function renderOrder(focusIndex, description) {
+  const list = byId("order-list");
+  byId("save-order").disabled = order.length < 2;
+  list.replaceChildren(...order.map((name, index) => {
+    const row = make("div", "", "order-row");
+    row.append(make("span", name));
+    for (const [offset, label] of [[-1, "上移"], [1, "下移"]]) {
+      const move = button(label, () => {
+        const next = index + offset;
+        [order[index], order[next]] = [order[next], order[index]];
+        renderOrder(next, label);
+      });
+      move.disabled = !order[index + offset];
+      move.setAttribute("aria-label", label + " " + name);
+      row.append(move);
+    }
+    return row;
+  }));
+  if (!order.length) list.append(make("p", "添加书签后可调整项目顺序。", "panel-empty"));
+  if (focusIndex !== undefined) {
+    const controls = [...list.children[focusIndex].querySelectorAll("button")];
+    (controls.find((control) => !control.disabled && control.textContent === description) ||
+      controls.find((control) => !control.disabled))?.focus();
+  }
+}
+byId("save-order").addEventListener("click", async (event) => {
+  const control = event.currentTarget;
+  control.disabled = true;
+  try {
+    await api("/preferences/order", "PUT", order);
+    reorder.querySelector(".error").textContent = "";
+    await refresh("已保存项目顺序。").catch((error) => { status.textContent = error.message; });
+  } catch (error) { reorder.querySelector(".error").textContent = error.message; }
+  finally { control.disabled = order.length < 2; }
+});
+
+byId("projects").addEventListener("change", (event) => {
+  project = event.currentTarget.value;
+  if (!editing) form.elements.project.value = project;
+  importer.elements.project.value = project;
+  render();
+});
+for (const filter of [...filters, byId("owned")]) filter.addEventListener("input", () => render());
+document.addEventListener("keydown", (event) => {
+  if (event.key === "/" && !event.target.matches("input, textarea, select, [contenteditable]")) {
+    event.preventDefault();
+    byId("search").focus();
+  }
+});
+byId("reset-editor").addEventListener("click", () => edit());
+const toolControls = [...document.querySelectorAll('button[aria-haspopup="dialog"]')];
+function showTool(id, focusTarget) {
+  const panel = byId(id);
+  if (!panel.open) panel.showModal();
+  (focusTarget ?? panel.querySelector(".close-panel")).focus();
+}
+for (const control of toolControls) {
+  const id = control.getAttribute("aria-controls");
+  const panel = byId(id);
+  control.addEventListener("click", () => {
+    if (id === "editor") edit();
+    else showTool(id);
+  });
+  panel.querySelector(".close-panel").addEventListener("click", () => panel.close());
+}
+
+const writeControls = [form.querySelector('[type="submit"]'), importer.querySelector('[type="submit"]'), byId("export"), byId("save-order")];
+for (const control of writeControls) control.disabled = true;
+refresh().then(() => {
+  for (const control of writeControls.slice(0, -1)) control.disabled = false;
+  const capture = new URLSearchParams(location.hash.slice(1));
+  const url = usableUrl(capture.get("url"));
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  if (url) {
+    const title = (capture.get("title")?.trim() || url.hostname).slice(0, 200);
+    edit({ title, url: url.href, service: inferredService(url, title) || "" });
+  } else if (capture.has("url")) status.textContent = "只支持收藏 HTTP 或 HTTPS 网页。";
+}).catch((error) => {
+  status.textContent = error.message;
+});
+</script></body>
+</html>

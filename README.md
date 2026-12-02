@@ -724,3 +724,18 @@ flowchart TD
 npm run build
 npm test
 ```
+
+## 运维导航
+
+启动服务后打开 `/navigation`。本地可在 PowerShell 中执行：
+
+```powershell
+$env:NAVIGATION_DEMO = "true"
+npm.cmd run dev
+```
+
+正式部署时，通过现有 AIOps Keycloak 网关代理 `/navigation`、`/navigation/assets/*` 和 `/api/navigation/*`。限制应用端口只对可信网关开放，由网关移除客户端传入的 `x-user-id` 和 `x-user-name` 并在验证登录后注入，以 Keycloak 的 `sub` 作为用户 ID。完成这些设置后开启 `NAVIGATION_TRUST_KEYCLOAK_PROXY=true`。
+
+书签和个人设置默认保存在工作目录的 `.navigation-data.json`。单实例部署可用 `NAVIGATION_DATA_FILE` 指定持久卷上的文件路径，并确保父目录已存在且限制访问。多实例部署需要共享数据库支持。
+
+从 Chrome、Edge、Firefox 导出的书签 HTML 可在页面导入。导出包含自己添加的书签及项目、环境、服务类型和标签。重新导入时默认设为私有。收藏当前网页可将「收藏到 AIOps」拖到浏览器书签栏，在目标网页点击后填写分类并保存。浏览器限制书签脚本的页面仍可在 AIOps 中手动添加地址。
