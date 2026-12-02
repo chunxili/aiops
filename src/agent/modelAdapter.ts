@@ -1,21 +1,23 @@
-import type { ChatRequest, ToolPlanStep } from "../schemas/agent.js";
+import type { ChatRequest, ToolCall, ToolPlanStep } from "../schemas/agent.js";
 import type { ToolRegistry } from "../tools/registry.js";
 
 export interface ModelClient {
-  complete(request: ChatRequest, registry: ToolRegistry): Promise<string>;
+  complete(request: ChatRequest, registry: ToolRegistry, evidence?: ToolCall[]): Promise<string>;
   planTools?(message: string, registry: ToolRegistry): Promise<ToolPlanStep[]>;
 }
 
-export class MockModelClient implements ModelClient {
-  async complete(request: ChatRequest, registry: ToolRegistry): Promise<string> {
-    const selected = registry.selectForMessage(request.message);
-    const toolNames = selected.length > 0 ? selected : registry.names().slice(0, 5);
-    const summaries: string[] = [];
+async function collectEvidence(request: ChatRequest, registry: ToolRegistry): Promise<ToolCall[]> {
+  const selected = registry.selectForMessage(request.message);
+  const names = selected.length ? selected : registry.names().slice(0, 5);
+  const calls: ToolCall[] = [];
+  for (const name of names) calls.push({ name, result: await registry.run(name) });
+  return calls;
+}
 
-    for (const toolName of toolNames) {
-      const result = await registry.run(toolName);
-      summaries.push(`${toolName}: ${result.summary}`);
-    }
+export class MockModelClient implements ModelClient {
+  async complete(request: ChatRequest, registry: ToolRegistry, evidence?: ToolCall[]): Promise<string> {
+    const calls = evidence ?? await collectEvidence(request, registry);
+    const summaries = calls.map(({ name, result }) => `${name}: ${result.summary}`);
 
     return [
       "Mock local OpenAI-compatible AIOps response.",
@@ -33,19 +35,11 @@ export class OpenAICompatibleChatAdapter implements ModelClient {
     private readonly providerName = "local OpenAI-compatible model",
   ) {}
 
-  async complete(request: ChatRequest, registry: ToolRegistry): Promise<string> {
-    const selected = registry.selectForMessage(request.message);
-    const toolNames = selected.length > 0 ? selected : registry.names().slice(0, 5);
-    const toolContext = [];
-
-    for (const toolName of toolNames) {
-      const result = await registry.run(toolName);
-      toolContext.push({
-        tool: toolName,
-        summary: result.summary,
-        data: result.data,
-      });
-    }
+  async complete(request: ChatRequest, registry: ToolRegistry, evidence?: ToolCall[]): Promise<string> {
+    const calls = evidence ?? await collectEvidence(request, registry);
+    const toolContext = calls.map(({ name, result }) => ({
+      tool: name, summary: result.summary, data: result.data,
+    }));
 
     const response = await fetch(`${this.baseUrl.replace(/\/$/, "")}/v1/chat/completions`, {
       method: "POST",

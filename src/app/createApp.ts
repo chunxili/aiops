@@ -6,14 +6,30 @@ import { ConversationAccessError, ConversationNotFoundError, conversationStore }
 import { demoScenarios, getDemoScenario } from "../demo/scenarios.js";
 import { mapDeliveryError, registerDeliveryRoutes } from "../delivery/routes.js";
 import { getAwsProvider } from "../integrations/aws/provider.js";
+import { AwsScopeError, resolveAwsScope, scopedAwsTools } from "../integrations/aws/scopedProvider.js";
 import { registerNavigation } from "../navigation/routes.js";
 import { chatRequestSchema } from "../schemas/agent.js";
 import { isReadOnlyViolation, ToolPermissionError, ToolRegistry, UnknownToolError } from "../tools/registry.js";
+import { toolDefinitions } from "../tools/definitions.js";
 
 export function createApp() {
   const app = express();
   registerNavigation(app);
   app.use(express.json());
+  const liveAws = process.env.AIOPS_AWS_MODE === "assume-role";
+  if (liveAws && process.env.AIOPS_TRUST_KEYCLOAK_PROXY !== "true") {
+    throw new Error("Live AWS mode requires AIOPS_TRUST_KEYCLOAK_PROXY=true.");
+  }
+  if (process.env.AIOPS_TRUST_KEYCLOAK_PROXY === "true") {
+    app.use(["/api/agent", "/api/tools", "/api/delivery"], (req, res, next) => {
+      if (!req.header("x-user-id")?.trim()) {
+        res.status(401).json({ detail: "请通过现有 Keycloak 网关登录。" });
+        return;
+      }
+      next();
+    });
+  }
+  const trustedIdentity = process.env.AIOPS_TRUST_KEYCLOAK_PROXY === "true";
 
   app.get("/", (_req, res) => {
     res.json({
@@ -27,8 +43,11 @@ export function createApp() {
   app.post("/api/agent/chat", async (req, res, next) => {
     try {
       const request = chatRequestSchema.parse(req.body);
-      const identity = extractIdentity(req);
-      const registry = new ToolRegistry(getAwsProvider(), identity.modulePermissions);
+      const identity = extractIdentity(req, trustedIdentity);
+      const provider = liveAws ? resolveAwsScope(request.target, identity) : undefined;
+      const registry = provider
+        ? new ToolRegistry(provider, identity.modulePermissions, scopedAwsTools(provider, toolDefinitions), true)
+        : new ToolRegistry(getAwsProvider(), identity.modulePermissions);
       const orchestrator = new AgentOrchestrator(getModelClient(), registry);
       res.json(await orchestrator.chat(request, identity, conversationStore));
     } catch (error) {
@@ -51,7 +70,7 @@ export function createApp() {
 
   app.get("/api/agent/conversations/:conversationId", (req, res, next) => {
     try {
-      const identity = extractIdentity(req);
+      const identity = extractIdentity(req, trustedIdentity);
       const conversation = conversationStore.getForUser(identity, req.params.conversationId);
       res.json({
         id: conversation.id,
@@ -70,8 +89,14 @@ export function createApp() {
 
   app.get("/api/tools/:toolName", async (req, res, next) => {
     try {
-      const identity = extractIdentity(req);
-      const registry = new ToolRegistry(getAwsProvider(), identity.modulePermissions);
+      const identity = extractIdentity(req, trustedIdentity);
+      const target = chatRequestSchema.shape.target.parse(
+        liveAws ? { account: req.query.account, cluster: req.query.cluster } : undefined,
+      );
+      const provider = liveAws ? resolveAwsScope(target, identity) : undefined;
+      const registry = provider
+        ? new ToolRegistry(provider, identity.modulePermissions, scopedAwsTools(provider, toolDefinitions), true)
+        : new ToolRegistry(getAwsProvider(), identity.modulePermissions);
       res.json(await registry.run(req.params.toolName));
     } catch (error) {
       next(error);
@@ -94,6 +119,10 @@ export function createApp() {
   registerDeliveryRoutes(app);
 
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    if (error instanceof AwsScopeError) {
+      res.status(error.status).json({ detail: error.message });
+      return;
+    }
     if (mapDeliveryError(error, res)) {
       return;
     }

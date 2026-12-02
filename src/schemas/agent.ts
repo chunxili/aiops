@@ -2,6 +2,10 @@ import { z } from "zod";
 
 export const chatRequestSchema = z.object({
   message: z.string().min(1),
+  target: z.object({
+    account: z.string().min(1).max(80),
+    cluster: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/),
+  }).strict().optional(),
   session_id: z.string().optional(),
   conversation_id: z.string().optional(),
 });

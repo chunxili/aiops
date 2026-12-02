@@ -8,7 +8,8 @@
     "dev": "tsx watch src/server.ts",
     "start": "node dist/server.js",
     "build": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "start:aws-mcp": "node dist/integrations/aws/mcpServer.js"
   },
   "dependencies": {
     "@langchain/core": "^1.2.8",

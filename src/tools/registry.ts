@@ -13,6 +13,7 @@ export class ToolRegistry {
     private readonly provider: AwsProvider,
     private readonly allowedCategories?: string[],
     private readonly definitions: ToolDefinition[] = toolDefinitions,
+    readonly liveEvidence = false,
   ) {
     this.tools = Object.fromEntries(this.definitions.map((definition) => [definition.manifest.name, definition.handler]));
 
@@ -28,7 +29,7 @@ export class ToolRegistry {
 
   manifests(): ToolManifest[] {
     const manifests = this.definitions.map((definition) => definition.manifest);
-    if (!this.allowedCategories || this.allowedCategories.length === 0) {
+    if (!this.allowedCategories) {
       return manifests;
     }
     const allowed = new Set(this.allowedCategories);

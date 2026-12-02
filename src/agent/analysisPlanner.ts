@@ -53,7 +53,7 @@ export class AnalysisPlanner {
     });
 
     const resolveContextNode = async (state: typeof GraphState.State) => ({
-      serviceResolution: await serviceCatalog.resolve(state.message),
+      serviceResolution: this.registry.liveEvidence ? undefined : await serviceCatalog.resolve(state.message),
     });
 
     const planNode = async (state: typeof GraphState.State) => ({
@@ -248,6 +248,11 @@ export class AnalysisPlanner {
   }
 
   private deriveFindings(toolCalls: ToolCall[], serviceResolution?: ServiceResolution): AnalysisFinding[] {
+    if (this.registry.liveEvidence) {
+      return toolCalls.map(({ name, result }) => ({
+        severity: "info", title: name, detail: result.summary, evidence: [name],
+      }));
+    }
     const names = new Set(toolCalls.map((call) => call.name));
     const findings: AnalysisFinding[] = [];
 

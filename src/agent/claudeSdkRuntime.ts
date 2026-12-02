@@ -4,6 +4,7 @@ import type { ConversationStore } from "../conversation/store.js";
 import { DeliveryService } from "../delivery/service.js";
 import type { ToolRegistry } from "../tools/registry.js";
 import { AnalysisPlanner } from "./analysisPlanner.js";
+import { getHolmesInvestigator, HolmesInvestigationError, isIncidentQuestion } from "./holmesInvestigator.js";
 import type { ModelClient } from "./modelAdapter.js";
 import { serviceCatalog } from "../catalog/serviceCatalog.js";
 
@@ -84,10 +85,27 @@ export class ClaudeSdkAgentRuntime {
       };
     }
 
-    const planner = new AnalysisPlanner(this.registry, this.modelClient);
+    const holmes = !isWriteIntent && user.modulePermissions.includes("AIOps") && isIncidentQuestion(combinedMessage)
+      ? getHolmesInvestigator()
+      : undefined;
+    const planner = new AnalysisPlanner(this.registry, holmes ? undefined : this.modelClient);
     const analysis = await planner.run(combinedMessage);
-
-    const answer = await this.modelClient.complete({ ...request, message: combinedMessage }, this.registry);
+    let answer: string;
+    if (holmes && analysis.toolCalls.length > 0) {
+      const tools = analysis.toolCalls.map(({ name }) => name);
+      try {
+        answer = await holmes.investigate(combinedMessage, analysis, request.target, this.registry);
+        analysis.steps.push({ phase: "holmes-rca", tools, reason: "HolmesGPT 根据已授权采集的证据分析根因。", planner: "system" });
+      } catch (error) {
+        if (!(error instanceof HolmesInvestigationError)) throw error;
+        answer = `证据已采集，但 HolmesGPT 未能完成根因分析。请查看工具结果并重试。\n\n${error.message}`;
+        analysis.steps.push({ phase: "holmes-rca-error", tools, reason: error.message, planner: "system" });
+      }
+    } else if (holmes) {
+      answer = "当前没有可用于根因分析的工具证据。请补充故障项目、环境和现象，并确认你有权查询相关数据。";
+    } else {
+      answer = await this.modelClient.complete({ ...request, message: combinedMessage }, this.registry, analysis.toolCalls);
+    }
     conversationStore?.saveAnalysis(conversation!, analysis.steps, analysis.toolCalls, analysis.findings);
     conversationStore?.appendAssistantMessage(conversation!, answer);
     return {

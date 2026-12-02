@@ -739,3 +739,50 @@ npm.cmd run dev
 书签和个人设置默认保存在工作目录的 `.navigation-data.json`。单实例部署可用 `NAVIGATION_DATA_FILE` 指定持久卷上的文件路径，并确保父目录已存在且限制访问。多实例部署需要共享数据库支持。
 
 从 Chrome、Edge、Firefox 导出的书签 HTML 可在页面导入。导出包含自己添加的书签及项目、环境、服务类型和标签。重新导入时默认设为私有。收藏当前网页可将「收藏到 AIOps」拖到浏览器书签栏，在目标网页点击后填写分类并保存。浏览器限制书签脚本的页面仍可在 AIOps 中手动添加地址。
+
+## HolmesGPT 故障分析
+
+HolmesGPT 接入现有 `POST /api/agent/chat`。配置 `HOLMESGPT_BASE_URL` 后，拥有 AIOps 模块权限的故障排查请求由现有工具注册表采集只读证据，再调用 HolmesGPT 的 `POST /api/chat` 生成根因分析。原有工具调用和 findings 仍返回并保存在会话中。故障分析仅向 HolmesGPT 发送问题、工具摘要和 findings。
+
+1. 按 [HolmesGPT Docker 安装文档](https://holmesgpt.dev/latest/installation/docker-compose-installation/) 启动独立 HTTP 服务，并配置支持工具调用的模型。运行这套证据分析集成时，请禁用 HolmesGPT 的外部数据源、Bash、联网和修复工具，不挂载 AWS 凭据或 kubeconfig。该实例应仅对 AIOps 后端开放。
+2. 在启动 AIOps 的 PowerShell 中设置以下变量。服务端口以 HolmesGPT 实际配置为准。`HOLMESGPT_MODEL` 可选，其值是 HolmesGPT `modelList` 中的名称。
+
+```powershell
+$env:HOLMESGPT_BASE_URL = "http://127.0.0.1:5050"
+$env:MODEL_PROVIDER = "mock"
+npm.cmd run dev
+```
+
+3. 使用现有 Agent Chat 或直接请求接口验证。
+
+```powershell
+$body = @{ message = "帮我诊断 Pod 启动失败的原因" } | ConvertTo-Json
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/agent/chat" -Method Post -ContentType "application/json" -Body ([Text.Encoding]::UTF8.GetBytes($body))
+```
+
+成功时 `analysis_plan` 包含 `holmes-rca`。服务不可用时返回 `holmes-rca-error` 和已采集的证据。默认启动使用模拟数据。真实多账号采集通过下方的只读工具网关启用。
+
+### 多账号只读工具网关
+
+接入现有 Keycloak 网关时，开启 `AIOPS_TRUST_KEYCLOAK_PROXY=true`。限制 API 只允许可信代理访问，由代理移除并重新注入 `x-user-id`、`x-user-name`、`x-user-groups`、`x-user-roles` 和 `x-module-permissions`。用户 ID 使用 Keycloak subject。真实 AWS 查询还要求账号与集群对应的用户组授权。
+
+将 `AIOPS_AWS_MODE` 设为 `assume-role`，为服务进程配置 AWS CLI v2 和 Jump 账号凭据来源。以下为目标白名单配置示例，账号、角色及用户组需替换为实际值。
+
+```powershell
+$env:AIOPS_TRUST_KEYCLOAK_PROXY = 'true'
+$env:AIOPS_AWS_MODE = 'assume-role'
+$env:AWS_PROFILE = 'aiops-jump'
+$env:AIOPS_AWS_TARGETS = '[{"account":"wallpaper-stg","cluster":"wallpaper-stg","region":"ap-southeast-1","roleArn":"arn:aws:iam::123456789012:role/AIOpsReadOnly","logGroup":"/aws/eks/wallpaper-stg/application","groups":["/aiops/wallpaper-stg"]}]'
+```
+
+Backstage 的 Agent Chat 通过现有可信网关提交 `POST /api/agent/chat`，请求体示例为 `{"message":"排查 Pod 重启","target":{"account":"wallpaper-stg","cluster":"wallpaper-stg"}}`。目标从服务端配置解析，浏览器不能指定角色或日志组。日常查询和 HolmesGPT RCA 共用这个工具注册表。真实模式目前有 EKS 集群元数据和 CloudWatch 日志计数，过滤日志限最近 30 分钟和单页最多 40 条。应用在每个请求内复用临时凭据。目标角色仅需获准读取指定 EKS 集群和日志组。当前会话由应用进程内保存。
+
+AWS MCP 和 DeepWiki 可以在 ToolRegistry 增加适配器。对 AWS MCP 映射具体的只读业务工具，由网关解析账号和授权。DeepWiki 使用显式允许的仓库，可用于查阅代码上下文。将实时证据与仓库文档分别标注来源。
+
+#### AWS MCP 与 DeepWiki
+
+AWS 查询默认经固定的 AWS CLI 命令执行。要切换到 MCP，在对应的 `AIOPS_AWS_TARGETS` 记录中加上 `"mcpUrl":"http://127.0.0.1:5051/mcp"`。每个桥接进程仅绑定一个账号、集群和日志组。为桥接进程配置 Jump 账号凭据，把同一目标记录（去掉 `mcpUrl`）作为 `AIOPS_AWS_MCP_BINDING`，再运行 `npm.cmd run build` 和 `npm.cmd run start:aws-mcp`。多个目标分别配置端口。这个桥接服务使用 Streamable HTTP，只接受本机请求，公开的工具仅为 `eks_describe_cluster` 和 `cloudwatch_sample_logs`。
+
+如需仓库文档，在目标记录中添加 `"deepWikiRepo":"owner/public-repo"`。拥有 ServiceCatalog 权限的用户可通过统一工具网关查询。DeepWiki 只接收配置中的公开仓库名和固定文档问题。用户原文、AWS 日志和凭据不会发往 DeepWiki。
+
+HolmesGPT 可根据证据最多补查两次。每次只可请求一个尚未执行且当前用户有权访问的工具。授权资源和参数均由服务端决定。补查运行记录随原有会话保存。

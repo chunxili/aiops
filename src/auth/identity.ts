@@ -8,13 +8,13 @@ export type UserIdentity = {
   modulePermissions: string[];
 };
 
-export function extractIdentity(req: express.Request): UserIdentity {
+export function extractIdentity(req: express.Request, requirePermissions = false): UserIdentity {
   return {
     userId: header(req, "x-user-id") ?? "local-user",
     username: header(req, "x-user-name") ?? "local-user",
     roles: splitHeader(req, "x-user-roles"),
     groups: splitHeader(req, "x-user-groups"),
-    modulePermissions: splitHeader(req, "x-module-permissions", [
+    modulePermissions: splitHeader(req, "x-module-permissions", requirePermissions ? [] : [
       "Alert",
       "FinOps",
       "EKS",
