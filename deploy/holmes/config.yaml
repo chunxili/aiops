@@ -1,0 +1,10 @@
+model: qwen35-internal
+toolsets:
+  bash:
+    enabled: false
+  internet:
+    enabled: false
+  kubernetes/core:
+    enabled: false
+  kubernetes/logs:
+    enabled: false

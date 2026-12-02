@@ -786,3 +786,23 @@ AWS 查询默认经固定的 AWS CLI 命令执行。要切换到 MCP，在对应
 如需仓库文档，在目标记录中添加 `"deepWikiRepo":"owner/public-repo"`。拥有 ServiceCatalog 权限的用户可通过统一工具网关查询。DeepWiki 只接收配置中的公开仓库名和固定文档问题。用户原文、AWS 日志和凭据不会发往 DeepWiki。
 
 HolmesGPT 可根据证据最多补查两次。每次只可请求一个尚未执行且当前用户有权访问的工具。授权资源和参数均由服务端决定。补查运行记录随原有会话保存。
+
+### 内网部署 · 官方 HolmesGPT 与 Qwen3.5
+
+`deploy/holmes/compose.yaml` 使用官方 HolmesGPT 镜像，默认发布到本机 `127.0.0.1:5050`，模型固定走 `qwen35-internal` 这一个别名。容器只挂载项目内的配置。AWS、Kubernetes 凭据和工具执行留在 AIOps。部署环境可通过防火墙或网络策略将 HolmesGPT 的出站访问限制到内网推理端点；Compose 本身不提供出站白名单。如果所有代码上下文也须留在内网，请保持 `deepWikiRepo` 未配置。
+
+先设置 Qwen3.5 的 OpenAI 兼容地址（带 `/v1`）以及模型服务实际暴露的模型 ID。以下示例假定 Qwen3.5 运行在 Docker 宿主机。若运行在其他内网机器，将地址换成 HolmesGPT 容器可访问的内网地址。模型网关要求认证时，通过环境注入 `AIOPS_QWEN_API_KEY`。
+
+```powershell
+$env:AIOPS_QWEN_BASE_URL = 'http://host.docker.internal:11434/v1'
+$env:AIOPS_QWEN_MODEL = 'qwen3.5'
+docker compose -f deploy/holmes/compose.yaml up --detach
+Invoke-RestMethod 'http://127.0.0.1:5050/healthz'
+$test = @{ ask = '请回答连通测试成功'; model = 'qwen35-internal' } | ConvertTo-Json
+Invoke-RestMethod 'http://127.0.0.1:5050/api/chat' -Method Post -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($test))
+$env:HOLMESGPT_BASE_URL = 'http://127.0.0.1:5050'
+$env:HOLMESGPT_MODEL = 'qwen35-internal'
+npm.cmd run dev
+```
+
+投产前可通过 `AIOPS_HOLMES_IMAGE` 固定到已验证的官方镜像标签或摘要。

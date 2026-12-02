@@ -1,0 +1,26 @@
+services:
+  holmes:
+    image: ${AIOPS_HOLMES_IMAGE:-us-central1-docker.pkg.dev/genuine-flight-317411/devel/holmes}
+    entrypoint: ["python", "-u", "server.py"]
+    ports:
+      - "127.0.0.1:5050:5050"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      MODEL: qwen35-internal
+      MODEL_LIST_FILE_LOCATION: /etc/holmes/model-list.yaml
+      HOLMES_CONFIG_PATH: /etc/holmes/config.yaml
+      OPENAI_API_BASE: ${AIOPS_QWEN_BASE_URL:?Set AIOPS_QWEN_BASE_URL to the internal OpenAI-compatible /v1 endpoint}
+      OPENAI_API_KEY: ${AIOPS_QWEN_API_KEY:-none}
+      AIOPS_QWEN_MODEL: ${AIOPS_QWEN_MODEL:-qwen3.5}
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      HOLMES_TOOL_RESULT_STORAGE_ENABLED: "false"
+    volumes:
+      - ./model-list.yaml:/etc/holmes/model-list.yaml:ro
+      - ./config.yaml:/etc/holmes/config.yaml:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5050/healthz"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 20s

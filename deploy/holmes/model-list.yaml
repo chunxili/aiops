@@ -1,0 +1,4 @@
+qwen35-internal:
+  model: "openai/{{ env.AIOPS_QWEN_MODEL }}"
+  api_base: "{{ env.OPENAI_API_BASE }}"
+  api_key: "{{ env.OPENAI_API_KEY }}"
