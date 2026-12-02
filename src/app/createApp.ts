@@ -21,7 +21,7 @@ export function createApp() {
     throw new Error("Live AWS mode requires AIOPS_TRUST_KEYCLOAK_PROXY=true.");
   }
   if (process.env.AIOPS_TRUST_KEYCLOAK_PROXY === "true") {
-    app.use(["/api/agent", "/api/tools", "/api/delivery"], (req, res, next) => {
+    app.use(["/api/agent", "/api/tools", "/api/delivery", "/api/alerts"], (req, res, next) => {
       if (!req.header("x-user-id")?.trim()) {
         res.status(401).json({ detail: "请通过现有 Keycloak 网关登录。" });
         return;
@@ -40,10 +40,15 @@ export function createApp() {
     });
   });
 
-  app.post("/api/agent/chat", async (req, res, next) => {
+  app.post(["/api/agent/chat", "/api/alerts/rca"], async (req, res, next) => {
     try {
       const request = chatRequestSchema.parse(req.body);
+      if (req.path === "/api/alerts/rca") request.request_type = "rca";
       const identity = extractIdentity(req, trustedIdentity);
+      if (request.request_type === "rca" && !identity.modulePermissions.includes("AIOps")) {
+        res.status(403).json({ detail: "RCA requires AIOps permission." });
+        return;
+      }
       const provider = liveAws ? resolveAwsScope(request.target, identity) : undefined;
       const registry = provider
         ? new ToolRegistry(provider, identity.modulePermissions, scopedAwsTools(provider, toolDefinitions), true)

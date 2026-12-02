@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export const chatRequestSchema = z.object({
+  request_type: z.enum(["chat", "rca"]).optional(),
   message: z.string().min(1),
   target: z.object({
     account: z.string().min(1).max(80),

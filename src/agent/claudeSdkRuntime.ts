@@ -30,7 +30,8 @@ export class ClaudeSdkAgentRuntime {
     const combinedMessage = combineWithPendingClarification(conversation?.clarification?.originalMessage, request.message);
     conversationStore?.appendUserMessage(conversation!, request.message);
 
-    const clarification = requiredClarification(combinedMessage);
+    const rca = request.request_type === "rca";
+    const clarification = rca ? undefined : requiredClarification(combinedMessage);
     if (clarification) {
       conversationStore?.saveClarification(conversation!, {
         question: clarification,
@@ -47,7 +48,7 @@ export class ClaudeSdkAgentRuntime {
       };
     }
 
-    const isWriteIntent = hasWriteIntent(combinedMessage);
+    const isWriteIntent = !rca && hasWriteIntent(combinedMessage);
     if (isWriteIntent && !user.modulePermissions.includes("Delivery")) {
       const answer = "该请求涉及非只读变更操作，但当前用户没有 Delivery 模块权限，无法创建交付变更计划。";
       conversationStore?.appendAssistantMessage(conversation!, answer);
@@ -65,7 +66,7 @@ export class ClaudeSdkAgentRuntime {
       };
     }
 
-    const deliveryChange = await createDeliveryChangeIfNeeded(combinedMessage, user.username);
+    const deliveryChange = rca ? undefined : await createDeliveryChangeIfNeeded(combinedMessage, user.username);
     if (deliveryChange) {
       conversationStore?.addDeliveryChange(conversation!, deliveryChange.id);
       const answer = `已生成待审批变更计划：${deliveryChange.title}。该操作不会直接执行，必须审批后才能进入执行阶段。`;
@@ -85,9 +86,12 @@ export class ClaudeSdkAgentRuntime {
       };
     }
 
-    const holmes = !isWriteIntent && user.modulePermissions.includes("AIOps") && isIncidentQuestion(combinedMessage)
+    const holmes = !isWriteIntent && user.modulePermissions.includes("AIOps") && (rca || isIncidentQuestion(combinedMessage))
       ? getHolmesInvestigator()
       : undefined;
+    if (rca && !holmes) {
+      throw new Error("RCA requires HOLMESGPT_BASE_URL to be configured.");
+    }
     const planner = new AnalysisPlanner(this.registry, holmes ? undefined : this.modelClient);
     const analysis = await planner.run(combinedMessage);
     let answer: string;
