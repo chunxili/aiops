@@ -6,11 +6,13 @@ import { ConversationAccessError, ConversationNotFoundError, conversationStore }
 import { demoScenarios, getDemoScenario } from "../demo/scenarios.js";
 import { mapDeliveryError, registerDeliveryRoutes } from "../delivery/routes.js";
 import { getAwsProvider } from "../integrations/aws/provider.js";
+import { registerNavigation } from "../navigation/routes.js";
 import { chatRequestSchema } from "../schemas/agent.js";
 import { isReadOnlyViolation, ToolPermissionError, ToolRegistry, UnknownToolError } from "../tools/registry.js";
 
 export function createApp() {
   const app = express();
+  registerNavigation(app);
   app.use(express.json());
 
   app.get("/", (_req, res) => {

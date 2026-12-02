@@ -1,0 +1,119 @@
+{
+  "bookmarks": [
+    {
+      "project": "Wallpaper",
+      "environment": "prd",
+      "service": "Grafana",
+      "title": "服务仪表盘",
+      "url": "https://grafana.wallpaper-prd.example.com/",
+      "visibility": "public",
+      "tags": [
+        "监控",
+        "SLO"
+      ]
+    },
+    {
+      "project": "Wallpaper",
+      "environment": "stg",
+      "service": "Prometheus",
+      "title": "指标查询",
+      "url": "https://prometheus.wallpaper-stg.example.com/",
+      "visibility": "public",
+      "tags": [
+        "监控"
+      ]
+    },
+    {
+      "project": "Wallpaper",
+      "environment": "dev",
+      "service": "Argo CD",
+      "title": "应用发布",
+      "url": "https://argocd.wallpaper-dev.example.com/",
+      "visibility": "private",
+      "tags": [
+        "发布"
+      ]
+    },
+    {
+      "project": "Wallpaper",
+      "environment": "prd",
+      "service": "Kibana",
+      "title": "应用日志",
+      "url": "https://kibana.wallpaper-prd.example.com/",
+      "visibility": "public",
+      "tags": [
+        "日志"
+      ]
+    },
+    {
+      "project": "IAFD",
+      "environment": "prd",
+      "service": "Argo CD",
+      "title": "应用发布",
+      "url": "https://argocd.iafd-prd.example.com/",
+      "visibility": "public",
+      "tags": [
+        "发布"
+      ]
+    },
+    {
+      "project": "IAFD",
+      "environment": "dev",
+      "service": "Grafana",
+      "title": "开发环境仪表盘",
+      "url": "https://grafana.iafd-dev.example.com/",
+      "visibility": "private",
+      "tags": [
+        "监控"
+      ]
+    },
+    {
+      "project": "IAFD",
+      "environment": "stg",
+      "service": "Alertmanager",
+      "title": "告警规则",
+      "url": "https://alertmanager.iafd-stg.example.com/",
+      "visibility": "public",
+      "tags": [
+        "告警"
+      ]
+    },
+    {
+      "project": "Shared Platform",
+      "environment": "prd",
+      "service": "Prometheus",
+      "title": "基础设施指标",
+      "url": "https://prometheus.shared-platform-prd.example.com/",
+      "visibility": "public",
+      "tags": [
+        "监控"
+      ]
+    },
+    {
+      "project": "Shared Platform",
+      "environment": "stg",
+      "service": "Grafana",
+      "title": "平台仪表盘",
+      "url": "https://grafana.shared-platform-stg.example.com/",
+      "visibility": "public",
+      "tags": [
+        "监控"
+      ]
+    }
+  ],
+  "favorites": [
+    0,
+    4,
+    7
+  ],
+  "recent": [
+    2,
+    6,
+    1
+  ],
+  "order": [
+    "Wallpaper",
+    "IAFD",
+    "Shared Platform"
+  ]
+}
