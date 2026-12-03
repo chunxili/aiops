@@ -59,6 +59,16 @@ export function registerNavigation(app: express.Express) {
   }
 
   app.get("/navigation", (_req, res) => res.sendFile(resolve(directory, "index.html")));
+  app.get("/agent-chat/demo", (req, res) => {
+    if (!req.path.endsWith("/")) return res.redirect("/agent-chat/demo/");
+    return res.sendFile(resolve("Agent-Chat-Workspace.html"));
+  });
+  app.get("/agent-chat/demo/:asset", (req, res) => {
+    if (!["agent-workspace.css", "agent-workspace.js", "agent-query-flow.js"].includes(req.params.asset)) {
+      return res.sendStatus(404);
+    }
+    return res.sendFile(resolve(req.params.asset));
+  });
   app.use("/navigation/assets", express.static(directory, { index: false, dotfiles: "deny" }));
 
   const api = express.Router();
