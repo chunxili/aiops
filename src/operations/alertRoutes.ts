@@ -6,6 +6,7 @@ import { InvestigationConflict, OperationsService } from "./service.js";
 import { alertDetail, alertScenarios } from "./alertContext.js";
 import { NotificationConflict, recipientRuleSchema, ReportNotifications, retryPolicySchema } from "./reportNotifications.js";
 import { NotificationRetryScheduler } from "./notificationRetryScheduler.js";
+import { moduleContent, moduleShell } from "../navigation/shell.js";
 
 export function registerAlertCenter(app: express.Express, service: OperationsService,
   notifications = new ReportNotifications(process.env.RCA_NOTIFICATION_DATA_FILE ?? service.storagePath + ".notifications")) {
@@ -17,7 +18,8 @@ export function registerAlertCenter(app: express.Express, service: OperationsSer
   const detail = (run: Parameters<typeof alertDetail>[0]) => ({ ...alertDetail(run), retryProgress: {
     ...notifications.progress(run.owner, run.id), ...(run.alertState?.status === "resolved" ? { state: "cancelled", due: false, nextAt: null } : {}),
   }, investigations: service.investigations(run.owner, run.id).map(item => ({ id: item.id, startedAt: item.startedAt, status: item.status })) });
-  app.get("/alert-center", (_req, res) => res.sendFile(resolve("public/alerts/index.html")));
+  app.get("/alert-center", (req, res) => res.send(moduleShell("告警中心", "/alert-center", "/alert-center/content", req.originalUrl)));
+  app.get("/alert-center/content", (_req, res) => res.send(moduleContent("public/alerts/index.html")));
   app.use("/alert-center/assets", express.static(resolve("public/alerts"), { index: false, dotfiles: "deny" }));
   const router = express.Router();
   const requestKey = z.string().trim().min(1).max(100).refine(value => !/^(auto:|auto-retry:|blocked:)/.test(value));

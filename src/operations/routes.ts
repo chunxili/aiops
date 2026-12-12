@@ -3,9 +3,11 @@ import { resolve } from "node:path";
 import { z } from "zod";
 import { extractIdentity } from "../auth/identity.js";
 import { OperationsService } from "./service.js";
+import { moduleContent, moduleShell } from "../navigation/shell.js";
 
 export function registerOperations(app: express.Express, service = new OperationsService()) {
-  app.get("/operations", (_req, res) => res.sendFile(resolve("public/operations/index.html")));
+  app.get("/operations", (req, res) => res.send(moduleShell("Agent 运行中心 / 证据 RCA", "/operations", "/operations/content", req.originalUrl)));
+  app.get("/operations/content", (_req, res) => res.send(moduleContent("public/operations/index.html")));
   app.use("/operations/assets", express.static(resolve("public/operations"), { index: false, dotfiles: "deny" }));
   const router = express.Router();
   router.use((req, res, next) => {

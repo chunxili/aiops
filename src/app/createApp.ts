@@ -1,4 +1,5 @@
 import express from "express";
+import { resolve } from "node:path";
 import { getModelClient } from "../agent/modelAdapter.js";
 import { AgentOrchestrator } from "../agent/orchestrator.js";
 import { extractIdentity } from "../auth/identity.js";
@@ -37,7 +38,10 @@ export function createApp() {
   }
   const trustedIdentity = process.env.AIOPS_TRUST_KEYCLOAK_PROXY === "true";
 
-  app.get("/", (_req, res) => {
+  app.get(["/", "/health"], (req, res) => {
+    if (req.path === "/" && req.header("accept")?.includes("text/html")) {
+      res.sendFile(resolve("public/navigation/index.html")); return;
+    }
     res.json({
       service: "aws-platform-aiops-agent",
       status: "ok",

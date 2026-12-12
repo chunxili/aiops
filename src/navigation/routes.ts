@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import express from "express";
 import { z } from "zod";
 import { extractIdentity } from "../auth/identity.js";
+import { moduleContent, moduleShell } from "./shell.js";
 
 const bookmarkSchema = z.object({
   title: z.string().trim().min(1).max(200),
@@ -61,8 +62,9 @@ export function registerNavigation(app: express.Express) {
   app.get("/navigation", (_req, res) => res.sendFile(resolve(directory, "index.html")));
   app.get("/agent-chat/demo", (req, res) => {
     if (!req.path.endsWith("/")) return res.redirect("/agent-chat/demo/");
-    return res.sendFile(resolve("Agent-Chat-Workspace.html"));
+    return res.send(moduleShell("Agent Chat", "/agent-chat/demo/", "/agent-chat/demo/content", req.originalUrl));
   });
+  app.get("/agent-chat/demo/content", (_req, res) => res.send(moduleContent("Agent-Chat-Workspace.html", true)));
   app.get("/agent-chat/demo/:asset", (req, res) => {
     if (!["agent-workspace.css", "agent-workspace.js", "agent-query-flow.js", "agent-alert-context.js"].includes(req.params.asset)) {
       return res.sendStatus(404);
