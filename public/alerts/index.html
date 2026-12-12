@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>告警中心 · AIOps</title><link rel="stylesheet" href="/operations/assets/style.css"><link rel="stylesheet" href="/alert-center/assets/style.css">
+<body><aside><strong>◈ AIOps</strong><nav><a href="/navigation">运维导航</a><a href="/agent-chat/demo/">Agent Chat</a><a href="/alert-center" aria-current="page">告警中心</a><a href="/operations">Agent 运行中心</a></nav><small>演示环境 · AWS 与模型均为模拟</small></aside>
+<main><header><div><p class="eyebrow">MONITOR / INVESTIGATE</p><h1>告警中心</h1><p>从异常信号到证据调查，再到连续追问</p></div><button id="refresh">刷新告警</button></header>
+<div class="banner">模拟告警与只读证据 · RCA 完成 ≠ 故障恢复 · 发布关联 ≠ 因果确认</div>
+<div class="metrics" id="metrics"></div><form id="filters"><label class="wide">搜索<input id="search" placeholder="搜索告警、账号、异常类型"></label><label>账号<select id="account"><option value="">全部账号</option><option>wallpaper-prd</option><option>wallpaper-stg</option></select></label><label>RCA 状态<select id="rca"><option value="">全部状态</option><option value="hypothesis">待验证假设</option><option value="insufficient_evidence">证据不足</option><option value="failed">调查失败</option></select></label></form>
+<p id="notice" role="status"></p><div class="workspace"><section aria-label="告警列表"><h2>活跃告警</h2><div id="alerts"></div></section><section id="detail" aria-live="polite"><h2>选择告警查看调查报告</h2></section></div>
+</main><script src="/alert-center/assets/report.js"></script><script src="/alert-center/assets/main.js"></script></body></html>

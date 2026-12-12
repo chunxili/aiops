@@ -1,0 +1,20 @@
+.eyebrow { font-size: 10px; letter-spacing: .15em; color: #44799e; margin: 0 0 8px; }
+.banner { background: #edf4fc; color: #315e84; padding: 12px 16px; border-radius: 6px; margin-top: 18px; }
+#alerts { display: grid; gap: 12px; }
+.alert-card { display: grid; text-align: left; gap: 9px; padding: 16px; background: white; }
+.alert-card small { color: #b54c40; } .alert-card strong { font-size: 14px; }
+.alert-card span { color: #617a90; font-size: 12px; }
+.actions { display: flex; gap: 12px; flex-wrap: wrap; margin: 20px 0; }
+.action { display: inline-block; border: 1px solid #ccd9e6; border-radius: 5px; padding: 10px 14px; text-decoration: none; color: #285b87; background: white; }
+.action.primary { background: #245e94; color: white; }
+.hypothesis { background: #fff8e9; padding: 15px; margin: 12px 0; border-left: 3px solid #d3a34b; border-radius: 4px; }
+.hypothesis p { margin: 8px 0 0; }
+.timeline { list-style: none; padding: 0 0 0 13px; border-left: 2px solid #dce5ef; margin: 22px 8px; }
+.timeline li { position: relative; padding: 0 0 22px 15px; }
+.timeline li::before { content: ''; position: absolute; width: 9px; height: 9px; background: #7593b2; border-radius: 50%; left: -19px; top: 6px; }
+.timeline .failure::before { background: #cb685a; } .timeline .release::before { background: #378e83; }
+.timeline time { display: block; color: #6d8398; font-size: 12px; margin-bottom: 6px; }
+.timeline p { margin: 5px 0; overflow-wrap: anywhere; }
+#detail li { line-height: 1.8; } td { white-space: pre-wrap; overflow-wrap: anywhere; }
+.alert-chat-report { border: 1px solid #dce5ef; border-radius: 10px; padding: 20px; margin: 15px 0; }
+.alert-chat-answer { white-space: pre-wrap; line-height: 1.85; margin: 20px 0; }

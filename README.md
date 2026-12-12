@@ -750,6 +750,37 @@ RCA 覆盖 Pending CPU 调度证据、明确的 OOMKilled 终止原因、CrashLo
 
 演示数据在 `src/operations/service.ts` 中生成。生产接入时需要用实际容器状态、上一实例日志、发布审计与指标替换这些数据；当前规则不声称覆盖所有故障根因。
 
+### 告警中心与 RCA 连续追问
+
+通过导航栏「告警中心」进入 `/alert-center`。页面自动初始化四类模拟告警（OOM、CrashLoopBackOff、最近发布关联、证据不足），支持搜索和账号/RCA 状态筛选。初始化幂等，刷新不会重复生成样例。详情展示同一份共享 Agent RCA 报告、证据编号、原始采集时间，以及按时间排序的部署、首次故障、错误日志和报告生成记录；没有发布证据会明确提示。
+
+点击「进入 Agent Chat 继续追问」，通过告警 ID 加载后端授权上下文，不在 URL 中传递报告或云凭据。聊天可展开完整证据与发布时间线，并继续提问。追问和回答保存在同一任务记录中，页面刷新或服务重启后可恢复。追问按原调查时点评估证据，明确标注历史快照，不将旧采样冒充实时数据；该调查入口始终只读，询问回滚也不会执行变更。
+
+```mermaid
+sequenceDiagram
+  participant U as 用户
+  participant A as 告警中心
+  participant S as 用户隔离任务存储
+  participant C as Agent Chat
+  participant G as 共享 LangGraph Agent
+  U->>A: 查看模拟告警
+  A->>S: 获取报告、证据与发布时间线
+  U->>C: 携带告警 ID 继续追问
+  C->>S: 校验所有者和模块权限，加载历史
+  C->>G: 问题 + 历史 + 原调查证据快照
+  G->>S: 保存调查回答
+  C-->>U: 展示回答与证据
+```
+
+| 接口 | 用途 |
+| --- | --- |
+| `GET /api/alert-center/` | 当前用户的告警与报告 |
+| `POST /api/alert-center/demo` | 幂等初始化模拟告警 |
+| `GET /api/alert-center/:id` | 授权后的详情、时间线与追问历史 |
+| `POST /api/alert-center/:id/chat` | 共享 Agent 的只读追问，body 为 `{ "message": "这次发布改了什么？" }` |
+
+这些接口检查 Alert、AIOps、EKS、Log 权限，并按用户隔离记录。可信 Keycloak 网关模式要求身份及权限头；本地演示仍使用已有模拟身份机制。演示不连接真实 AWS、本地模型、邮件或外部通知服务。生产仍需持久数据库、真实身份网关与实际数据源。
+
 任务轨迹记录工具开始、完成、失败、采集结果和实际耗时。任务与反馈保存在 .operations-runs.json，可通过 OPERATIONS_DATA_FILE 指定路径。此存储适用于单进程演示，重启时未完成任务标为 interrupted。使用可信身份网关时，运行中心要求 AIOps 权限，各用户只能查看和评价自己的任务。
 
 运行指标包括执行成功率、平均和 P95 耗时、工具失败、证据不足和有帮助反馈。执行成功表示调查完成，不代表根因已确认。Token 与成本尚未采集，返回 null。

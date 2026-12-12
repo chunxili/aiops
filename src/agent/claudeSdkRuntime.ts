@@ -12,6 +12,7 @@ export class ClaudeSdkAgentRuntime {
   constructor(
     private readonly modelClient: ModelClient,
     private readonly registry: ToolRegistry,
+    private readonly evidenceAsOf?: Date,
   ) {}
 
   async run(
@@ -88,7 +89,7 @@ export class ClaudeSdkAgentRuntime {
 
     const planner = new AnalysisPlanner(this.registry, this.modelClient);
     const analysis = await planner.run(combinedMessage);
-    const report = deriveRca(analysis.toolCalls);
+    const report = deriveRca(analysis.toolCalls, this.evidenceAsOf);
     analysis.findings = rcaFindings(report);
     analysis.selfHealingProposals = [];
     const answer = rca ? formatRca(report) : await this.modelClient.complete(

@@ -16,6 +16,7 @@ export type Run = {
   status: "running" | "completed" | "failed" | "interrupted"; startedAt: string; finishedAt?: string;
   durationMs?: number; events: RunEvent[]; result?: ChatResponse; error?: string;
   feedback?: "helpful" | "unhelpful"; tokens: null; cost: null; mode: "mock";
+  followUps?: { id: string; question: string; answer: string; time: string }[];
 };
 
 class TracedRegistry extends ToolRegistry {
@@ -90,6 +91,24 @@ export class OperationsService {
   }
   list(owner: string) { return this.runs.filter(run => run.owner === owner); }
   get(owner: string, id: string) { return this.list(owner).find(run => run.id === id); }
+  async followUp(user: UserIdentity, id: string, question: string) {
+    const run = this.get(user.userId, id);
+    if (!run?.result || run.source !== "alert") return undefined;
+    const snapshot = run.result.tool_calls;
+    const definitions: ToolDefinition[] = snapshot.map(call => ({
+      manifest: { name: call.name, category: call.result.category, description: "告警只读证据快照", readOnly: true, examples: [], phases: ["detect"] },
+      keywords: ["集群", "RCA"], handler: async () => structuredClone(call.result),
+    }));
+    const registry = new ToolRegistry(new MockAwsProvider(), user.modulePermissions, definitions);
+    const history = (run.followUps ?? []).slice(-8).map(turn => "用户：" + turn.question + "\n助手：" + turn.answer).join("\n");
+    const result = await new AgentOrchestrator(new MockModelClient(), registry, { evidenceAsOf: new Date(run.startedAt) }).chat({
+      request_type: "rca", message: "集群 RCA 告警追问；账号 " + run.account + "\n历史：" + history + "\n当前问题：" + question,
+    }, user);
+    const turn = { id: randomUUID(), question, time: new Date().toISOString(),
+      answer: "基于该告警的模拟证据快照继续调查，调查时点：" + run.startedAt + "。历史采样不代表当前实时状态；本入口不会执行变更，写操作需另行审批。\n\n" + result.answer };
+    (run.followUps ??= []).push(turn); this.save();
+    return { ...turn, rca_report: result.rca_report, tool_calls: result.tool_calls };
+  }
   feedback(owner: string, id: string, value: "helpful" | "unhelpful") {
     const run = this.get(owner, id);
     if (!run) return undefined;

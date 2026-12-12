@@ -8,8 +8,8 @@ import type { ConversationStore } from "../conversation/store.js";
 export class AgentOrchestrator {
   private readonly runtime: ClaudeSdkAgentRuntime;
 
-  constructor(modelClient: ModelClient, registry: ToolRegistry) {
-    this.runtime = new ClaudeSdkAgentRuntime(modelClient, registry);
+  constructor(modelClient: ModelClient, registry: ToolRegistry, options?: { evidenceAsOf?: Date }) {
+    this.runtime = new ClaudeSdkAgentRuntime(modelClient, registry, options?.evidenceAsOf);
   }
 
   async chat(

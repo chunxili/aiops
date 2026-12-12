@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-let selected;
+let selected = new URLSearchParams(location.search).get("run") || undefined;
 let allRuns = [];
 let sending = false;
 const statusLabels = { completed: "已完成", failed: "失败", running: "运行中", interrupted: "已中断" };

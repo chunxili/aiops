@@ -64,7 +64,7 @@ export function registerNavigation(app: express.Express) {
     return res.sendFile(resolve("Agent-Chat-Workspace.html"));
   });
   app.get("/agent-chat/demo/:asset", (req, res) => {
-    if (!["agent-workspace.css", "agent-workspace.js", "agent-query-flow.js"].includes(req.params.asset)) {
+    if (!["agent-workspace.css", "agent-workspace.js", "agent-query-flow.js", "agent-alert-context.js"].includes(req.params.asset)) {
       return res.sendStatus(404);
     }
     return res.sendFile(resolve(req.params.asset));
