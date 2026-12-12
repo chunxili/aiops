@@ -7,6 +7,7 @@ import { AnalysisPlanner } from "./analysisPlanner.js";
 import { deriveRca, rcaFindings, formatRca } from "./evidenceRca.js";
 import type { ModelClient } from "./modelAdapter.js";
 import { serviceCatalog } from "../catalog/serviceCatalog.js";
+import { investigate } from "./investigation.js";
 
 export class ClaudeSdkAgentRuntime {
   constructor(
@@ -32,6 +33,7 @@ export class ClaudeSdkAgentRuntime {
     conversationStore?.appendUserMessage(conversation!, request.message);
 
     const rca = request.request_type === "rca";
+    if (rca) return investigate(combinedMessage, this.registry, this.modelClient, { asOf: this.evidenceAsOf });
     const clarification = rca ? undefined : requiredClarification(combinedMessage);
     if (clarification) {
       conversationStore?.saveClarification(conversation!, {

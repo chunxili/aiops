@@ -51,6 +51,9 @@ async function initialize(pool: Pool, schema: string) {
       await client.query("CREATE INDEX workspace_conversations_cursor ON workspace_conversations(owner,updated_at DESC,id DESC); CREATE INDEX workspace_conversations_project_cursor ON workspace_conversations(owner,project_id,updated_at DESC,id DESC); CREATE INDEX workspace_conversations_alert ON workspace_conversations(owner,alert_id)");
       await client.query("INSERT INTO workspace_migrations(version) VALUES(2)");
     }
+    if (!(await client.query("SELECT 1 FROM workspace_migrations WHERE version=3")).rowCount) {
+      await client.query("CREATE TABLE workspace_evaluations(owner text PRIMARY KEY, report jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()); ALTER TABLE workspace_evaluations ENABLE ROW LEVEL SECURITY; ALTER TABLE workspace_evaluations FORCE ROW LEVEL SECURITY; CREATE POLICY workspace_owner ON workspace_evaluations USING(owner=current_setting('aiops.owner',true)) WITH CHECK(owner=current_setting('aiops.owner',true)); INSERT INTO workspace_migrations(version) VALUES(3)");
+    }
     await client.query("COMMIT");
   } catch (error) { await client.query("ROLLBACK"); throw error; }
   finally { client.release(); }

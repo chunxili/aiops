@@ -1,8 +1,12 @@
 import { createApp } from "./app/createApp.js";
 import { closeWorkspaceDatabases } from "./modules/workspaceDatabase.js";
+import { getModelClient } from "./agent/modelAdapter.js";
+import { knowledgePack } from "./agent/knowledge.js";
 
 const port = Number(process.env.PORT ?? 8000);
 const host = process.env.HOST;
+getModelClient(); // Validate internal-only model configuration before opening the port.
+knowledgePack();
 const app = createApp();
 await app.locals.workspace.ready;
 app.locals.notificationRetryScheduler?.start();

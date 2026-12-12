@@ -47,5 +47,9 @@ export function registerWorkspace(app: express.Express, chat: PlatformChat, modu
     const { user } = z.object({ user: z.enum(["local-user", "demo-alice", "demo-bob"]) }).strict().parse(req.body);
     res.cookie("aiops_demo_user", user, { httpOnly: true, sameSite: "strict", path: "/" }); res.sendStatus(204);
   }));
+  api.post("/conversations/:id/feedback", route(async (req,res) => {
+    const input = z.object({ requestId: identifier, value: z.enum(["helpful","unhelpful"]), reason: z.enum(["inaccurate","incomplete","wrong_scope","wrong_tools","slow","helpful"]).optional() }).strict().parse(req.body);
+    await store.feedback(res.locals.user.userId,req.params.id,input.requestId,input.value,input.reason); res.sendStatus(204);
+  }));
   app.use("/api/agent/workspace", api);
 }

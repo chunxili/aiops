@@ -12,7 +12,13 @@ function detail(id) {
   host.append(el('p', retryLabel(alert.retryProgress)));
   const actions = el('div', null, 'actions');
   const chat = el('a', '进入 Agent Chat 继续追问', 'primary action'); chat.href = alert.chatUrl;
-  const trace = el('a', '查看任务轨迹', 'action'); trace.href = '/operations?run=' + encodeURIComponent(id);
+  const trace = el('button', '展开任务轨迹', 'action'); trace.type = 'button';
+  trace.onclick = () => {
+    const existing = host.querySelector('.investigation-trace'); if (existing) { existing.remove(); trace.textContent = '展开任务轨迹'; return; }
+    const section = el('section', null, 'investigation-trace'); section.append(el('h2', '本次调查轨迹'));
+    for (const event of alert.events || []) section.append(el('p', new Date(event.time).toLocaleTimeString('zh-CN') + ' · ' + event.step + ' · ' + event.status + ' · ' + event.detail));
+    host.append(section); trace.textContent = '收起任务轨迹';
+  };
   const notify = el('button', '预览 / 手动补发 RCA 报告'); notify.type = 'button';
   notify.onclick = () => window.AlertNotifications.preview(alert.id);
   const rerun = el('button', '重新调查并自动模拟发送'); rerun.type = 'button';
@@ -43,6 +49,7 @@ function detail(id) {
   host.append(el('h2', '人工处理'), handling);
   for (const event of alert.handlingHistory) host.append(el('p', new Date(event.time).toLocaleString('zh-CN') + ' · ' + event.actor + ' · ' + stateLabel(event.status) + ' · ' + event.reason));
   report(host, alert); list();
+  if (alert.investigation) host.append(el('p', '知识包 ' + alert.investigation.knowledgeVersion + ' · 模型 ' + alert.investigation.model + ' · 调查 ' + alert.investigation.rounds + ' 轮 · 停止原因 ' + alert.investigation.stopReason));
 }
 function showHistory(alert) {
   const dialog = $('investigation-history'); dialog.replaceChildren(el('h2', '调查历史 · ' + alert.title));

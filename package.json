@@ -12,6 +12,7 @@
     "migrate:workspace": "node dist/scripts/importWorkspace.js",
     "seed:history": "node dist/scripts/seedHistory.js",
     "build": "tsc -p tsconfig.json",
+    "knowledge:check": "node dist/scripts/checkKnowledge.js",
     "test": "vitest run",
     "start:aws-mcp": "node dist/integrations/aws/mcpServer.js"
   },

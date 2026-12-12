@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { resolve } from "node:path";
-import { AgentOrchestrator } from "../agent/orchestrator.js";
-import { MockModelClient } from "../agent/modelAdapter.js";
+import { getModelClient, type ModelClient } from "../agent/modelAdapter.js";
+import { investigate } from "../agent/investigation.js";
+import type { InvestigationKind } from "../agent/knowledge.js";
 import { MockAwsProvider } from "../integrations/aws/provider.js";
 import { ToolRegistry } from "../tools/registry.js";
 import type { ToolDefinition } from "../tools/definitions.js";
 import type { UserIdentity } from "../auth/identity.js";
 import type { ChatResponse, ToolResult } from "../schemas/agent.js";
 
-export type Scenario = "capacity" | "healthy" | "missing" | "tool_failure" | "oom" | "crashloop" | "release_change";
+export type Scenario = "capacity" | "healthy" | "missing" | "tool_failure" | "oom" | "crashloop" | "release_change" | "database" | "change_review" | "noise";
 export type RunEvent = { time: string; step: string; status: string; durationMs?: number; detail: string };
 export type Run = {
   clusterName?: string;
@@ -19,10 +20,12 @@ export type Run = {
   status: "running" | "completed" | "failed" | "interrupted"; startedAt: string; finishedAt?: string;
   durationMs?: number; events: RunEvent[]; result?: ChatResponse; error?: string;
   feedback?: "helpful" | "unhelpful"; tokens: null; cost: null; mode: "mock";
+  feedbackReason?: string;
   followUps?: { id: string; question: string; answer: string; time: string }[];
   notification?: { status: "simulated" | "skipped" | "failed" | "manual_required"; recordId?: string; reason: string; updatedAt: string };
 };
 export class InvestigationConflict extends Error {}
+export function canReadRun(user: UserIdentity, run: Run) { return run.owner === user.userId && user.modulePermissions.includes("AIOps") && (run.result?.tool_calls ?? []).every(call => user.modulePermissions.includes(call.result.category)); }
 
 class TracedRegistry extends ToolRegistry {
   constructor(definitions: ToolDefinition[], permissions: string[], private readonly record: (event: RunEvent) => void) {
@@ -66,6 +69,25 @@ export function scenarioTools(scenario: Scenario, account: string, clusterName =
       configDiff: { RENDER_ENDPOINT: { before: "http://render.internal", after: null } },
     }] : [] } }] : []),
   ];
+  if (scenario === "oom") definitions.push({ name: "query_memory_metrics", category: "EKS", data: { ...scope, peakMiB: 512, limitMiB: 512, observation: "render-worker 内存峰值 512 MiB，容器限制 512 MiB；节点压力尚未核对" } });
+  const specialized = {
+    database: [
+      { name: "query_database_health", category: "Resource", data: { database: "render-db", observation: "render-db 连接使用率 91%，CPU 82%，存储剩余 18%（模拟采样）" } },
+      { name: "query_database_queries", category: "Resource", data: { database: "render-db", observation: "归一化查询指纹 Q17 平均耗时 1800 ms，未包含 SQL 参数；缺少执行计划" } },
+    ],
+    change_review: [
+      { name: "query_change_review", category: "AIOps", data: { changeId: "demo-pr-42", observation: "模拟 Terraform 计划将数据库实例从 db.t3.medium 调整为 db.r6g.large，存在重启和费用变化风险" } },
+      { name: "query_change_baseline", category: "AIOps", data: { changeId: "demo-pr-42", observation: "基线：单实例、无跨区副本；建议先核对备份、维护窗口和可验证回滚路径" } },
+    ],
+    noise: [
+      { name: "query_alert_noise", category: "Alert", data: { fingerprint: "render-cpu", observation: "同账号同指纹 30 分钟内 120 次触发，其中 113 次为重复，合并后仍保留原始计数" } },
+      { name: "query_noise_impact", category: "Alert", data: { fingerprint: "render-cpu", observation: "模拟窗口含 7 次恢复抖动；缺少业务 SLO 证据，只建议分组与抑制窗口评审，不永久静默" } },
+    ],
+  } as const;
+  if (scenario in specialized) return specialized[scenario as keyof typeof specialized].map(item => ({
+    manifest: { name: item.name, category: item.category, description: item.data.observation, readOnly: true, examples: [], phases: ["investigate"] }, keywords: [],
+    handler: async () => ({ tool: item.name, category: item.category, readonly: true, summary: "专业只读模拟证据", data: { ...item.data, account_name: account, collectedAt } }),
+  }));
   return definitions.map(item => ({
     manifest: { name: item.name, category: item.category, description: "模拟运行证据查询", readOnly: true, examples: [], phases: ["detect"] },
     keywords: ["集群", "故障", "查询", "异常", "RCA"],
@@ -81,7 +103,7 @@ export class OperationsService {
   private alertCompleted?: (run: Run) => NonNullable<Run["notification"]>;
   private readonly path: string;
   private readonly runs: Run[];
-  constructor(path = process.env.OPERATIONS_DATA_FILE ?? ".operations-runs.json") {
+  constructor(path = process.env.OPERATIONS_DATA_FILE ?? ".operations-runs.json", private readonly model: () => ModelClient = getModelClient) {
     this.path = resolve(path);
     this.runs = existsSync(this.path) ? JSON.parse(readFileSync(this.path, "utf8")) : [];
     for (const run of this.runs) {
@@ -146,20 +168,22 @@ export class OperationsService {
     }));
     const registry = new ToolRegistry(new MockAwsProvider(), user.modulePermissions, definitions);
     const history = (run.followUps ?? []).slice(-8).map(turn => "用户：" + turn.question + "\n助手：" + turn.answer).join("\n");
-    const result = await new AgentOrchestrator(new MockModelClient(), registry, { evidenceAsOf: new Date(run.startedAt) }).chat({
-      request_type: "rca", message: "集群 RCA 告警追问；账号 " + run.account + "\n历史：" + history + "\n当前问题：" + question,
-    }, user);
+    const result = await investigate("集群 RCA 告警追问；账号 " + run.account + "\n历史：" + history + "\n当前问题：" + question, registry, this.model(), { asOf: new Date(run.startedAt) });
     const turn = { id: randomUUID(), question, time: new Date().toISOString(),
       answer: "基于该告警的模拟证据快照继续调查，调查时点：" + run.startedAt + "。历史采样不代表当前实时状态；本入口不会执行变更，写操作需另行审批。\n\n" + result.answer };
     (run.followUps ??= []).push(turn); this.save();
     return { ...turn, rca_report: result.rca_report, tool_calls: result.tool_calls };
   }
-  feedback(owner: string, id: string, value: "helpful" | "unhelpful") {
+  feedback(owner: string, id: string, value: "helpful" | "unhelpful", reason?: string) {
     const run = this.get(owner, id);
     if (!run) return undefined;
-    run.feedback = value; this.save(); return run;
+    run.feedback = value; run.feedbackReason = reason; this.save(); return run;
   }
-  async execute(user: UserIdentity, scenario: Scenario, source: "chat" | "alert", account: string, message: string, options?: { incidentId?: string; executionKey?: string; clusterName?: string }) {
+  async execute(user: UserIdentity, scenario: Scenario, source: "chat" | "alert", account: string, message: string, options?: { incidentId?: string; executionKey?: string; clusterName?: string; signal?: AbortSignal; onEvent?: (event: RunEvent) => void }) {
+    const kind: InvestigationKind = scenario === "database" || scenario === "change_review" || scenario === "noise" ? scenario : "incident";
+    const required = kind === "incident" ? ["AIOps", "Alert", "EKS", "Log"] : kind === "database" ? ["AIOps", "Resource"] : kind === "noise" ? ["AIOps", "Alert"] : ["AIOps"];
+    if (!required.every(p => user.modulePermissions.includes(p))) throw new InvestigationConflict("没有调查领域权限");
+    if (!["wallpaper-stg", "wallpaper-prd"].includes(account)) throw new InvestigationConflict("没有绑定的模拟账号");
     if (options?.executionKey) {
       const existing = this.list(user.userId).find(run => run.executionKey === options.executionKey);
       if (existing) {
@@ -176,12 +200,11 @@ export class OperationsService {
       alertState: options?.incidentId ? this.get(user.userId, options.incidentId)?.alertState : undefined,
     };
     this.runs.unshift(run); this.save();
-    const record = (event: RunEvent) => { run.events.push(event); this.save(); };
+    const record = (event: RunEvent) => { run.events.push(event); this.save(); options?.onEvent?.(event); };
     const registry = new TracedRegistry(scenarioTools(scenario, account, options?.clusterName), user.modulePermissions, record);
     try {
       record({ time: new Date().toISOString(), step: "shared-agent", status: "running", detail: "聊天与告警共用 LangGraph Agent" });
-      const orchestrator = new AgentOrchestrator(new MockModelClient(), registry);
-      run.result = await orchestrator.chat({ message: "集群 RCA 查询：" + message, request_type: "rca" }, user);
+      run.result = await investigate(message, registry, this.model(), { kind, signal: options?.signal, onEvent: e => { if (!["query_"].some(prefix => e.step.startsWith(prefix))) record(e); } });
       run.status = "completed";
       record({ time: new Date().toISOString(), step: "report", status: "completed", detail: run.result.rca_report?.status ?? "unknown" });
     } catch {
@@ -193,8 +216,8 @@ export class OperationsService {
     this.notifyCompleted(run);
     return run;
   }
-  metrics(owner: string) {
-    const runs = this.list(owner);
+  metrics(owner: string, permissions?: string[]) {
+    const runs = this.list(owner).filter(run => !permissions || (run.result?.tool_calls ?? []).every(call => permissions.includes(call.result.category)));
     const completed = runs.filter(run => run.status === "completed");
     const terminal = runs.filter(run => run.status !== "running");
     const durations = terminal.map(run => run.durationMs).filter((value): value is number => typeof value === "number").sort((a, b) => a - b);
@@ -203,9 +226,13 @@ export class OperationsService {
       successRate: terminal.length ? completed.length / terminal.length : null,
       averageMs: durations.length ? durations.reduce((sum, value) => sum + value, 0) / durations.length : null,
       p95Ms: durations.length ? durations[Math.ceil(durations.length * 0.95) - 1] : null,
-      toolFailures: runs.flatMap(run => run.events).filter(event => event.status === "failed").length,
+      toolFailures: runs.flatMap(run => run.events).filter(event => event.status === "failed" && event.step.startsWith("query_")).length,
       insufficientEvidence: completed.filter(run => run.result?.rca_report?.status === "insufficient_evidence").length,
       helpful: runs.filter(run => run.feedback === "helpful").length,
+      unhelpful: runs.filter(run => run.feedback === "unhelpful").length,
+      feedbackReasons: runs.filter(run => run.feedbackReason).map(run => ({ runId: run.id, reason: run.feedbackReason })),
+      investigations: completed.map(run => ({ id: run.id, scenario: run.scenario, ...run.result?.investigation })),
+      modelCalls: completed.flatMap(run => run.result?.investigation?.modelMetrics ?? []),
       tokens: null, cost: null, mode: "mock",
     };
   }

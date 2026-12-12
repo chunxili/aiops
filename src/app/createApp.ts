@@ -30,7 +30,7 @@ export function createApp() {
   registerAlertCenter(app, operations);
   const moduleStore = new ModuleStore();
   registerModules(app, operations, moduleStore);
-  const platformChat = new PlatformChat(moduleStore);
+  const platformChat = new PlatformChat(moduleStore, getModelClient, undefined, operations);
   app.locals.workspace = platformChat.workspace;
   const liveAws = process.env.AIOPS_AWS_MODE === "assume-role";
   if (liveAws && process.env.AIOPS_TRUST_KEYCLOAK_PROXY !== "true") {

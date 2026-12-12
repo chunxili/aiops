@@ -5,6 +5,7 @@ export type Topic = "eks" | "logs" | "cost" | "health" | "certificates" | "waf";
 export type ChatContext = {
   accounts: string[]; topics: Topic[]; cluster?: string; workload?: string; pod?: string; namespace?: string;
   resourceResolved?: boolean;
+  investigationScenario?: import("../operations/service.js").Scenario;
   service?: "EC2" | "EKS" | "CloudWatch"; period: "current" | "previous"; comparePrevious: boolean; logMinutes: number;
 };
 const matchers: [Topic, RegExp][] = [["logs", /日志|logs?/i], ["eks", /集群|节点|pod|eks|render|资源|pending/i], ["cost", /费用|成本|账单|cost|finops|spend|ri\/sp|覆盖率/i], ["health", /health|健康事件|维护事件|云事件/i], ["certificates", /证书|ssl|certificate|域名/i], ["waf", /waf|黑名单|封禁|解封|ipset|防火墙/i]];

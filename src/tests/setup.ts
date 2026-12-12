@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 
 const directory = mkdtempSync(join(tmpdir(), "aiops-test-storage-"));
+process.env.MODEL_PROVIDER = "mock";
 process.env.OPERATIONS_DATA_FILE = join(directory, "operations.json");
 process.env.RCA_NOTIFICATION_DATA_FILE = join(directory, "notifications.json");
 process.env.NAVIGATION_DATA_FILE = join(directory, "navigation.json");
@@ -17,7 +18,7 @@ const schema = "test_agent_" + randomUUID().replaceAll("-", "");
 process.env.DATABASE_URL = testUrl;
 process.env.AGENT_DATABASE_SCHEMA = schema;
 const database = workspaceDatabase(); await database.ready;
-afterEach(async () => { await database.pool.query("TRUNCATE workspace_turns,workspace_preferences,workspace_conversations,workspace_projects,workspace_deleted,workspace_imports RESTART IDENTITY CASCADE"); });
+afterEach(async () => { await database.pool.query("TRUNCATE workspace_evaluations,workspace_turns,workspace_preferences,workspace_conversations,workspace_projects,workspace_deleted,workspace_imports RESTART IDENTITY CASCADE"); });
 afterAll(async () => {
   await closeWorkspaceDatabases();
   const cleanup = new Pool({ connectionString: testUrl });

@@ -1,0 +1,9 @@
+{
+  "version": "v1",
+  "domains": [
+    { "id": "incident", "title": "证据型故障调查", "permission": "AIOps", "initial": ["query_cluster_status", "query_alerts"], "supplements": ["query_logs", "query_memory_metrics", "query_release_changes"], "instructions": ["先确定账号、集群与工作负载，再验证假设", "OOMKilled 不能证明内存泄漏；CrashLoopBackOff 是现象", "发布关联不是因果，必须保留反证和缺失项", "只能引用工具证据，不执行修复"] },
+    { "id": "database", "title": "数据库诊断", "permission": "Resource", "initial": ["query_database_health"], "supplements": ["query_database_queries"], "instructions": ["核对连接、容量与慢查询窗口", "不获取 SQL 参数与客户数据，不执行 SQL", "没有查询计划不能认定索引是唯一原因"] },
+    { "id": "change_review", "title": "基础设施变更评审", "permission": "AIOps", "initial": ["query_change_review"], "supplements": ["query_change_baseline"], "instructions": ["比较 before 和 after，标明成本、可用性和回滚风险", "评审结论不能替代人工审批，不自动合并或部署"] },
+    { "id": "noise", "title": "告警降噪", "permission": "Alert", "initial": ["query_alert_noise"], "supplements": ["query_noise_impact"], "instructions": ["按账号、指纹、时间窗聚合，区分重复和恢复抖动", "没有业务影响证据不能建议永久静默", "仅提出降噪建议，不修改告警规则"] }
+  ]
+}

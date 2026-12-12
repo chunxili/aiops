@@ -54,6 +54,7 @@ export type SelfHealingProposal = {
 };
 
 export type ChatResponse = {
+  investigation?: import("../agent/investigation.js").InvestigationMetadata;
   rca_report?: import("../agent/evidenceRca.js").RcaReport;
   answer: string;
   conversation_id?: string;

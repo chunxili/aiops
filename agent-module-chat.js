@@ -24,7 +24,8 @@
         const scope = document.createElement('div'); scope.className = 'trace'; scope.textContent = '查询账号：' + account.accounts.join(' / '); host.append(scope);
       }
       const timeline = document.createElement('details'); timeline.open = Boolean(data.streaming || data.incomplete); timeline.className = 'agent-process';
-      timeline.innerHTML = '<summary>账号识别 · 工具调用 · 联动分析过程（' + data.trace.filter(event => event.type === 'tool_result').length + ' 次查询完成）</summary>';
+      const completedQueries = data.trace.filter(event => event.type === 'tool_result' || (event.type === 'investigation' && event.step?.startsWith('query_') && event.status === 'completed')).length;
+      timeline.innerHTML = '<summary>账号识别 · 工具调用 · 联动分析过程（' + completedQueries + ' 次查询完成）</summary>';
       const list = document.createElement('ol');
       for (const event of data.trace) {
         if (['tool_start', 'tool_result'].includes(event.type)) continue;
@@ -36,6 +37,7 @@
       timeline.append(list);
       const tools = new Map();
       for (const event of data.trace.filter(event => ['tool_start', 'tool_result'].includes(event.type))) tools.set(event.tool + ':' + event.account, event);
+      for (const event of data.trace.filter(event => event.type === 'investigation' && event.step?.startsWith('query_'))) tools.set(event.step + ':' + event.account, { ...event, tool:event.step, type:event.status === 'completed' ? 'tool_result' : 'tool_start' });
       if (tools.size) {
         const table = document.createElement('div'); table.className = 'table';
         table.innerHTML = '<table><thead><tr><th>账号</th><th>工具</th><th>状态</th><th>记录数</th></tr></thead><tbody>' + [...tools.values()].map(event => '<tr><td>' + esc(event.account) + '</td><td>' + esc(event.tool) + '</td><td>' + (event.type === 'tool_result' ? '✓ 已完成' : data.incomplete ? '未完成' : '正在查询…') + '</td><td>' + esc(event.count ?? '—') + '</td></tr>').join('') + '</tbody></table>';
@@ -44,6 +46,23 @@
       host.append(timeline);
     }
     const answer = document.createElement('p'); answer.className = 'stream-answer'; answer.style.whiteSpace = 'pre-wrap'; answer.textContent = data.answer || (data.streaming ? '等待工具证据与分析结论…' : ''); host.append(answer);
+    for (const investigation of data.investigations || []) {
+      const section = document.createElement('details'); section.className = 'agent-process';
+      section.innerHTML = '<summary>' + esc(investigation.account) + ' · 证据 RCA / 调查 ' + esc(investigation.rounds) + ' 轮 · ' + esc(investigation.knowledgeVersion) + '</summary>';
+      const report = investigation.report;
+      if (report) {
+        const facts = document.createElement('pre'); facts.style.whiteSpace = 'pre-wrap'; facts.textContent = report.facts.map(f => `[${f.id}] ${f.scope} · ${f.observation}`).join('\n'); section.append(facts);
+        const limitations = document.createElement('p'); limitations.textContent = '缺失证据：' + report.missingEvidence.join('；'); section.append(limitations);
+      }
+      const meta = document.createElement('p'); meta.textContent = `模型 ${investigation.model} · 停止原因 ${investigation.stopReason} · 解读校验 ${investigation.modelSummaryStatus}`; section.append(meta); host.append(section);
+    }
+    if (!data.streaming && !data.incomplete && message.id?.endsWith(':assistant')) {
+      const feedback = document.createElement('div'), reason = document.createElement('select'); reason.setAttribute('aria-label','回复反馈原因');
+      for (const [value,label] of [['helpful','有帮助'],['inaccurate','结论不准确'],['incomplete','信息不完整'],['wrong_scope','账号资源错误'],['wrong_tools','工具选择错误'],['slow','耗时过长']]) { const option = document.createElement('option'); option.value = value; option.textContent = label; reason.append(option); }
+      const submit = document.createElement('button'); submit.textContent = data.feedback ? '更新反馈' : '提交回复反馈';
+      submit.onclick = async () => { submit.disabled = true; try { const response = await fetch('/api/agent/workspace/conversations/' + encodeURIComponent(current.id) + '/feedback', { method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({requestId:message.id.slice(0,-10),value:reason.value==='helpful'?'helpful':'unhelpful',reason:reason.value}) }); if (!response.ok) throw new Error('反馈保存失败'); submit.textContent = '反馈已保存'; } catch(error) { submit.textContent = error.message; } finally { submit.disabled = false; } };
+      feedback.append(reason,submit); host.append(feedback);
+    }
     if (!data.streaming && data.clarification_choices?.length) {
       const choices = document.createElement('div'); choices.className = 'follow';
       for (const text of data.clarification_choices) choices.append(button(text, () => { if (busy) return; $('input').value = text; send(); }));

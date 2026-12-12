@@ -11,6 +11,8 @@ import { accounts, modules, type ModuleName } from "./catalog.js";
 import { ModuleError, ModuleStore, type ChangeInput } from "./store.js";
 import { contextualSnapshot, resolveChatContext, type ChatContext } from "./chatContext.js";
 import { WorkspaceStore } from "./workspaceStore.js";
+import { OperationsService, type Scenario } from "../operations/service.js";
+import { GovernedModel } from "../agent/modelGovernance.js";
 
 export const platformChatSchema = z.object({ channel: z.literal("platform"), message: z.string().trim().min(1).max(4000), conversation_id: z.string().min(1).max(100), request_id: z.string().min(1).max(100), accounts: z.array(z.enum(accounts)).max(2).optional() }).strict();
 type Input = z.infer<typeof platformChatSchema>;
@@ -27,7 +29,7 @@ const domains: { module: ModuleName; name: string; category: "EKS" | "FinOps" | 
 ];
 export class PlatformChat {
   private active = new Set<string>();
-  constructor(private store: ModuleStore, private model: () => ModelClient = getModelClient, readonly workspace = new WorkspaceStore()) {}
+  constructor(private store: ModuleStore, private model: () => ModelClient = getModelClient, readonly workspace = new WorkspaceStore(), private investigations?: OperationsService) {}
   isActive(owner: string, id: string) { return this.active.has(JSON.stringify([owner, id])); }
   async chat(input: Input, identity: UserIdentity, options: ChatStreamOptions = {}) {
     const leaseController = new AbortController();
@@ -88,7 +90,9 @@ export class PlatformChat {
     try {
       Object.assign(session, await this.workspace.start(identity.userId, input.conversation_id, input.request_id, encoded, input.message)); tracking = true;
       heartbeat = setInterval(() => { this.workspace.heartbeat(identity.userId, input.conversation_id, input.request_id).catch(error => leaseController.abort(error)); }, 10000); heartbeat.unref();
-      const client = this.model();
+      const rawModel = this.model();
+      const client = rawModel instanceof MockModelClient ? rawModel : new GovernedModel(rawModel);
+      if (client instanceof GovernedModel) progress.modelMetrics = client.metrics;
       const resolution = resolveChatContext(input.message, session.context, session.pending, input.accounts, this.store);
       const { context, effective: message } = resolution;
       const scope = context.accounts;
@@ -97,8 +101,24 @@ export class PlatformChat {
       const clarify = (answer: string) => ({ mode: "mock", conversation_id: input.conversation_id, answer, needs_clarification: true, tool_calls: [], accounts: scope, context,
         clarification_choices: !scope.length ? ["wallpaper-prd", "wallpaper-stg", "两个账号"] : /上月/.test(answer) ? ["费用"] : /日志|集群|资源|工作负载/.test(answer) ? ["render-prd", "render-stg", "render-worker"] : [] });
       let result: unknown;
+      const semanticKind = client instanceof GovernedModel && rawModel.classify ? await client.classify(message + "；上下文：" + JSON.stringify(context), options.signal) : undefined;
+      const investigationScenario: Scenario | undefined = semanticKind ? (semanticKind === "normal" ? undefined : semanticKind as Scenario) : /数据库|慢查询|RDS|ElastiCache|DynamoDB/i.test(message) ? "database" : /变更评审|变更风险|Terraform|评审.*PR/i.test(message) ? "change_review" : /降噪|告警噪声|重复告警/.test(message) ? "noise" : /OOM|内存异常/i.test(message) ? "oom" : /CrashLoop|启动失败|反复崩溃/i.test(message) ? "crashloop" : /发布.*(异常|故障|崩溃)|最近发布.*分析/.test(message) ? "release_change" : /RCA|根因|故障分析|排查.*异常/i.test(message) ? "capacity" : /继续(分析|调查|验证|排查)/.test(message) ? session.context?.investigationScenario : undefined;
       const semanticPlanNeeded = !(client instanceof MockModelClient) && resolution.question === "你想继续查询集群、日志、AWS Health、费用、证书还是 WAF？";
-      if (resolution.question && !semanticPlanNeeded) { session.pending = resolution.canceled ? undefined : message; result = clarify(resolution.question); session.context = context; }
+      if (investigationScenario && scope.length && !/未找到|资源名称/.test(resolution.question ?? "")) {
+        if (!identity.modulePermissions.includes("AIOps")) throw new ModuleError("没有调查权限", 403);
+        const service = this.investigations ??= new OperationsService(undefined, this.model);
+        const runs = [];
+        for (const account of scope) {
+          await emit("plan_start", { account, label: "共享 Agent 动态调查 · " + investigationScenario });
+          const run = await service.execute(identity, investigationScenario, "chat", account, message, { executionKey: JSON.stringify([identity.userId, input.conversation_id, input.request_id, account]), clusterName: context.cluster, signal: options.signal, onEvent: event => { void emit("investigation", { account, label: event.detail, step: event.step, status: event.status }).catch(() => {}); } });
+          if (run.status !== "completed" || !run.result) throw new ModuleError("共享调查失败，请查看任务轨迹；未生成成功结论", 502);
+          runs.push(run);
+        }
+        context.investigationScenario = investigationScenario;
+        session.pending = undefined; session.context = context; session.scope = scope; session.message = message;
+        result = { mode: "mock", conversation_id: input.conversation_id, accounts: scope, context, answer: runs.map(run => run.account + "\n" + run.result!.answer).join("\n\n"), tool_calls: runs.flatMap(run => run.result!.tool_calls), investigations: runs.map(run => ({ id: run.id, account: run.account, report: run.result!.rca_report, ...run.result!.investigation })) };
+      }
+      else if (resolution.question && !semanticPlanNeeded) { session.pending = resolution.canceled ? undefined : message; result = clarify(resolution.question); session.context = context; }
       else {
         const demo = client instanceof MockModelClient;
         const namesByTopic = { eks: "query_cluster_status", logs: "query_logs", cost: "query_service_cost", health: "query_aws_health", certificates: "query_certificates", waf: "query_waf" };
@@ -194,8 +214,9 @@ export class PlatformChat {
       }
       const response = result as { answer: string; trace?: ChatEvent[] };
       // Clarification can replace a preliminary read-only summary; done carries the authoritative text.
-      if (!streamedAnswer) await output(response.answer);
+      if (!streamedAnswer) await output(response.answer, rawModel instanceof MockModelClient);
       response.trace = trace;
+      if (client instanceof GovernedModel) Object.assign(response, { modelMetrics: client.metrics });
       const { replay: _replay, ...saved } = session;
       await this.workspace.finish(identity.userId, input.conversation_id, input.request_id, saved, response); tracking = false;
       await emit("done", { result });

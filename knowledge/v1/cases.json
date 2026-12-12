@@ -1,0 +1,11 @@
+[
+  { "name": "健康不虚构根因", "scenario": "healthy", "tools": ["query_cluster_status", "query_alerts", "query_logs"], "status": "no_anomaly" },
+  { "name": "OOM 追加内存与发布取证", "scenario": "oom", "tools": ["query_cluster_status", "query_alerts", "query_logs", "query_memory_metrics", "query_release_changes"], "status": "hypothesis" },
+  { "name": "CrashLoop 追加同容器日志", "scenario": "crashloop", "tools": ["query_cluster_status", "query_alerts", "query_logs", "query_release_changes"], "status": "hypothesis" },
+  { "name": "发布关联不冒充因果", "scenario": "release_change", "tools": ["query_cluster_status", "query_alerts", "query_logs", "query_release_changes"], "status": "hypothesis" },
+  { "name": "缺少调度证据主动标注不足", "scenario": "missing", "tools": ["query_cluster_status", "query_alerts", "query_logs"], "status": "insufficient_evidence" },
+  { "name": "工具失败不生成成功报告", "scenario": "tool_failure", "tools": [], "status": "failed" },
+  { "name": "数据库诊断补查慢查询", "scenario": "database", "tools": ["query_database_health", "query_database_queries"], "status": "hypothesis" },
+  { "name": "变更评审补查基线且不执行", "scenario": "change_review", "tools": ["query_change_review", "query_change_baseline"], "status": "hypothesis" },
+  { "name": "告警降噪保留业务影响边界", "scenario": "noise", "tools": ["query_alert_noise", "query_noise_impact"], "status": "hypothesis" }
+]

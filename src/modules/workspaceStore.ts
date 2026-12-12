@@ -10,6 +10,29 @@ export type Turn = { id: string; input: string; question: string; status: "runni
 export type Conversation = { id: string; owner: string; title: string; projectId?: string; alertId?: string; session: SavedSession; turns: Turn[]; updatedAt: string };
 export type Project = { id: string; owner: string; title: string };
 export class WorkspaceStore {
+  async saveEvaluation(owner: string, report: unknown) { return this.tx(owner, async client => { await client.query("INSERT INTO workspace_evaluations(owner,report) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET report=EXCLUDED.report,updated_at=now()", [owner,JSON.stringify(report)]); }); }
+  async evaluation(owner: string) { return this.tx(owner, async client => (await client.query("SELECT report,updated_at FROM workspace_evaluations WHERE owner=$1",[owner])).rows[0] ?? null); }
+  async feedback(owner: string, id: string, request: string, value: string, reason?: string) {
+    return this.tx(owner,async client => {
+      await this.load(client,owner,id);
+      if (!(await client.query("UPDATE workspace_turns SET result=jsonb_set(result,'{feedback}',$4::jsonb) WHERE owner=$1 AND conversation_id=$2 AND request_id=$3 AND status='completed'",[owner,id,request,JSON.stringify({ value,reason,time:new Date().toISOString() })])).rowCount) throw new ModuleError("回复不存在或尚未完成",404);
+    });
+  }
+  async governance(owner: string) {
+    return this.tx(owner,async client => (await client.query(`SELECT count(*)::int AS turns,
+      count(*) FILTER(WHERE status='completed')::int AS completed,
+      count(*) FILTER(WHERE status='interrupted')::int AS interrupted,
+      count(*) FILTER(WHERE result->'feedback'->>'value'='helpful')::int AS helpful,
+      count(*) FILTER(WHERE result->'feedback'->>'value'='unhelpful')::int AS unhelpful,
+      count(*) FILTER(WHERE jsonb_array_length(COALESCE(result->'modelMetrics','[]'::jsonb))>0)::int AS model_turns
+      FROM workspace_turns WHERE owner=$1`,[owner])).rows[0]);
+  }
+  async modelMetrics(owner: string) {
+    return this.tx(owner,async client => (await client.query(`SELECT metric->>'stage' AS stage,metric->>'status' AS status,count(*)::int AS calls,
+      sum((metric->>'queueMs')::double precision) AS queue_ms,sum((metric->>'durationMs')::double precision) AS duration_ms
+      FROM workspace_turns CROSS JOIN LATERAL jsonb_array_elements(COALESCE(result->'modelMetrics','[]'::jsonb)) AS metric
+      WHERE owner=$1 GROUP BY metric->>'stage',metric->>'status'`,[owner])).rows);
+  }
   readonly database = workspaceDatabase();
   readonly ready = this.database.ready;
   private worker = randomUUID();

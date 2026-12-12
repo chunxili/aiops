@@ -1,5 +1,7 @@
 # AWS Platform AIOps Agent
 
+> 当前实现：只支持内部自建模型（或显式非生产 mock）。Agent Chat 与告警中心共用有预算的动态调查链；不再新增独立运行中心菜单。运行概览、知识包和评测位于 Agent Chat 页面内，RCA 轨迹位于告警中心。数据库诊断、告警降噪和变更评审使用假数据。详见 [共享调查与治理说明](docs/shared-investigation.md)。本文早期 MiniMax/兼容层选型说明仅为历史背景，不代表仍允许外部模型。
+
 这是一个面向 AWS 平台运维场景的 AIOps Agent。项目采用 TypeScript + LangGraph.js，目标是兼容既有的 Backstage + TypeScript + React AIOps 平台，让原平台能力和后续扩展能力可以持续接入 Agent。
 
 前端稳定入口只有一个：
