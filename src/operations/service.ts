@@ -106,6 +106,10 @@ export class OperationsService {
   }
   list(owner: string) { return this.runs.filter(run => run.owner === owner); }
   get(owner: string, id: string) { return this.list(owner).find(run => run.id === id); }
+  updateNotification(owner: string, id: string, notification: NonNullable<Run["notification"]>) {
+    const run = this.get(owner, id); if (!run) return;
+    run.notification = notification; this.save();
+  }
   async followUp(user: UserIdentity, id: string, question: string) {
     const run = this.get(user.userId, id);
     if (!run?.result || run.source !== "alert") return undefined;

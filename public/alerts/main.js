@@ -6,11 +6,11 @@ function detail(id) {
   selected = id;
   const host = $('detail'); host.replaceChildren(el('h2', alert.title));
   host.append(el('p', alert.account + ' / render-cluster / render-worker · 活跃 · 模拟数据'));
-  host.append(el('p', '自动报告：' + notificationLabel(alert.notification) + ' · ' + alert.notification.reason));
+  host.append(el('p', '报告发送：' + notificationLabel(alert.notification) + ' · ' + alert.notification.reason));
   const actions = el('div', null, 'actions');
   const chat = el('a', '进入 Agent Chat 继续追问', 'primary action'); chat.href = alert.chatUrl;
   const trace = el('a', '查看任务轨迹', 'action'); trace.href = '/operations?run=' + encodeURIComponent(id);
-  const notify = el('button', '预览 / 模拟发送 RCA 报告'); notify.type = 'button';
+  const notify = el('button', '预览 / 手动补发 RCA 报告'); notify.type = 'button';
   notify.onclick = () => window.AlertNotifications.preview(alert.id);
   const rerun = el('button', '重新调查并自动模拟发送'); rerun.type = 'button';
   rerun.onclick = async () => {
@@ -24,7 +24,7 @@ function detail(id) {
   actions.append(chat, trace, notify, rerun); host.append(actions); report(host, alert); list();
 }
 function notificationLabel(notification) {
-  return ({ simulated: '已自动模拟发送', skipped: '自动发送已跳过', failed: '自动发送失败', pending: '等待自动发送', not_ready: '尚未生成报告' })[notification?.status] || '等待自动发送';
+  return ({ simulated: '已模拟发送', skipped: '发送已跳过', failed: '发送失败，可重试或补发', pending: '等待自动发送', not_ready: '尚未生成报告' })[notification?.status] || '等待自动发送';
 }
 function list() {
   const visible = alerts.filter(alert => (! $('account').value || alert.account === $('account').value) &&

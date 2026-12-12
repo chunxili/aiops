@@ -15,6 +15,7 @@ export function registerAlertCenter(app: express.Express, service: OperationsSer
   app.get("/alert-center", (_req, res) => res.sendFile(resolve("public/alerts/index.html")));
   app.use("/alert-center/assets", express.static(resolve("public/alerts"), { index: false, dotfiles: "deny" }));
   const router = express.Router();
+  const requestKey = z.string().trim().min(1).max(100).refine(value => !value.startsWith("auto:"));
   router.use((req, res, next) => {
     const trusted = process.env.AIOPS_TRUST_KEYCLOAK_PROXY === "true";
     if (trusted && !req.header("x-user-id")?.trim()) { res.sendStatus(401); return; }
@@ -53,6 +54,27 @@ export function registerAlertCenter(app: express.Express, service: OperationsSer
     res.sendStatus(notifications.remove(res.locals.user.userId, req.params.ruleId) ? 204 : 404);
   });
   router.get("/notification-records", (_req, res) => res.json({ records: notifications.records(res.locals.user.userId), mode: "mock" }));
+  router.get("/notification-simulation", (_req, res) => res.json({ mode: notifications.simulation(res.locals.user.userId) }));
+  router.put("/notification-simulation", (req, res, next) => {
+    try {
+      const { mode } = z.object({ mode: z.enum(["success", "fail_once", "always_fail"]) }).strict().parse(req.body);
+      res.json({ mode: notifications.setSimulation(res.locals.user.userId, mode) });
+    } catch (error) { next(error); }
+  });
+  router.post("/:id/notification-records/:recordId/retry", (req, res, next) => {
+    try {
+      const run = service.get(res.locals.user.userId, req.params.id);
+      if (!run || run.source !== "alert") { res.sendStatus(404); return; }
+      const { key } = z.object({ key: requestKey }).strict().parse(req.body);
+      const result = notifications.retry(res.locals.user.userId, alertDetail(run), req.params.recordId, key);
+      if (!result) { res.sendStatus(404); return; }
+      if (!result.duplicate) service.updateNotification(run.owner, run.id, { status: result.record.duplicateOf ? "simulated" : result.record.status,
+        recordId: result.record.duplicateOf ?? result.record.id, reason: result.record.reason, updatedAt: result.record.time });
+      res.status(result.duplicate ? 200 : 201).json(result);
+    } catch (error) {
+      if (error instanceof NotificationConflict) { res.status(409).json({ detail: error.message }); return; } next(error);
+    }
+  });
   router.get("/:id/notification-preview", (req, res) => {
     const run = service.get(res.locals.user.userId, req.params.id);
     if (!run || run.source !== "alert") { res.sendStatus(404); return; }
@@ -70,8 +92,10 @@ export function registerAlertCenter(app: express.Express, service: OperationsSer
     try {
       const run = service.get(res.locals.user.userId, req.params.id);
       if (!run || run.source !== "alert") { res.sendStatus(404); return; }
-      const { key, previewHash } = z.object({ key: z.string().trim().min(1).max(100).refine(value => !value.startsWith("auto:")), previewHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(req.body);
+      const { key, previewHash } = z.object({ key: requestKey, previewHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(req.body);
       const result = notifications.send(res.locals.user.userId, alertDetail(run), key, previewHash);
+      if (!result.duplicate) service.updateNotification(run.owner, run.id, { status: result.record.duplicateOf ? "simulated" : result.record.status,
+        recordId: result.record.duplicateOf ?? result.record.id, reason: result.record.reason, updatedAt: result.record.time });
       res.status(result.duplicate ? 200 : 201).json(result);
     } catch (error) {
       if (error instanceof NotificationConflict) { res.status(409).json({ detail: error.message }); return; }

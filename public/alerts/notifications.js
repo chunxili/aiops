@@ -39,13 +39,28 @@ window.AlertNotifications = (() => {
   async function records() {
     const values = (await api('/notification-records')).records;
     $('notification-records').replaceChildren();
-    if (!values.length) $('notification-records').append(el('p', '暂无模拟发送记录。选择告警后点击「预览 / 模拟发送 RCA 报告」。'));
+    if (!values.length) $('notification-records').append(el('p', '暂无模拟发送记录。选择告警后可预览并手动补发。'));
     for (const record of values) {
       const card = el('article', null, 'send-record');
-      card.append(el('strong', (record.trigger === 'automatic' ? '自动 · ' : '手动 · ') + (record.status === 'simulated' ? '模拟成功' : '已跳过') + ' · ' + record.subject),
+      card.append(el('strong', ({ automatic: '自动 · ', retry: '重试 · ', manual: '手动补发 · ' }[record.trigger] || '手动 · ') + ({ simulated: '模拟成功', failed: '模拟失败', skipped: '已跳过' }[record.status]) + ' · ' + record.subject),
         el('p', time(record.time) + ' / ' + accountLabel(record.account) + ' / ' + severityLabel(record.severity)),
         el('p', '收件人：' + (record.recipients.join('；') || '无')), el('p', record.reason));
       const snapshot = el('details'); snapshot.append(el('summary', '查看当次报告快照'), el('pre', record.body)); card.append(snapshot);
+      card.append(el('small', '尝试 #' + (record.attempt || 1) + ' · 记录 ' + record.id + (record.parentId ? ' · 重试来源 ' + record.parentId : '') + (record.duplicateOf ? ' · 复用成功记录 ' + record.duplicateOf : '')));
+      if (record.status === 'failed') {
+        const actions = el('div', null, 'actions');
+        const retry = el('button', '重试此失败记录');
+        let key;
+        retry.onclick = async () => {
+          key ||= crypto.randomUUID(); retry.disabled = true;
+          try {
+            const response = await api('/' + record.alertId + '/notification-records/' + record.id + '/retry', 'POST', { key });
+            $('notice').textContent = response.record.reason; await refresh();
+          } catch (error) { $('notice').textContent = error.message; retry.disabled = false; }
+        };
+        const resend = el('button', '预览后手动补发'); resend.onclick = () => preview(record.alertId);
+        actions.append(retry, resend); card.append(actions);
+      }
       $('notification-records').append(card);
     }
   }
@@ -68,16 +83,22 @@ window.AlertNotifications = (() => {
     if (!pending) return; $('simulate-send').disabled = true;
     try {
       const response = await api('/' + encodeURIComponent(pending.id) + '/notifications', 'POST', { key: pending.key, previewHash: pending.previewHash });
-      $('send-notice').textContent = response.record.reason + (response.duplicate ? '（重复请求已去重）' : ''); await records();
+      $('send-notice').textContent = response.record.reason + (response.duplicate ? '（重复请求已去重）' : ''); await refresh();
     } catch (error) { $('send-notice').textContent = error.message; $('simulate-send').disabled = false; }
   };
   $('notification-settings-open').onclick = async () => {
     reset(); $('notification-settings').showModal();
-    try { await loadRules(); } catch (error) { $('settings-notice').textContent = error.message; }
+    try { await loadRules(); $('delivery-simulation').value = (await api('/notification-simulation')).mode; } catch (error) { $('settings-notice').textContent = error.message; }
   };
   $('settings-close').onclick = () => $('notification-settings').close();
   $('preview-close').onclick = () => $('notification-preview').close();
   $('reset-rule').onclick = reset;
+  $('save-simulation').onclick = async () => {
+    $('save-simulation').disabled = true;
+    try { await api('/notification-simulation', 'PUT', { mode: $('delivery-simulation').value }); $('settings-notice').textContent = '模拟投递设置已保存，仅影响当前用户后续尝试。'; }
+    catch (error) { $('settings-notice').textContent = error.message; }
+    finally { $('save-simulation').disabled = false; }
+  };
   form.onsubmit = async event => {
     event.preventDefault(); $('save-rule').disabled = true;
     const input = { name: field('name').value.trim(), account: field('account').value, severity: field('severity').value,

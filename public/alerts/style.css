@@ -24,6 +24,7 @@ dialog::backdrop { background: #152a4266; }
 .rule-editor .wide, .rule-editor .actions { grid-column: 1 / -1; }
 .rule-editor textarea { font: inherit; border: 1px solid #ced9e4; border-radius: 5px; padding: 10px; resize: vertical; }
 .toggle { display: flex; align-items: center; }
+.simulation { display: flex; align-items: end; gap: 12px; padding: 16px 0; }
 .recipient-rule, .send-record { border: 1px solid #dee5ed; border-radius: 6px; padding: 14px; margin: 12px 0; background: white; overflow-wrap: anywhere; }
 .recipient-rule .actions { margin: 10px 0 0; }
 .delivery-records { margin-top: 30px; padding-top: 20px; border-top: 1px solid #dee5ed; }

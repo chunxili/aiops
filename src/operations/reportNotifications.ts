@@ -17,16 +17,17 @@ export type RecipientRule = RuleInput & { id: string; owner: string; updatedAt: 
 type Alert = ReturnType<typeof alertDetail>;
 export type SendRecord = {
   id: string; owner: string; alertId: string; key: string; account: string; severity: string;
-  time: string; mode: "mock"; status: "simulated" | "skipped"; reason: string;
+  time: string; mode: "mock"; status: "simulated" | "skipped" | "failed"; reason: string;
   recipients: string[]; matchedRuleIds: string[]; subject: string; body: string;
-  trigger?: "automatic" | "manual";
+  trigger?: "automatic" | "manual" | "retry";
+  parentId?: string; attempt?: number; duplicateOf?: string; previewHash?: string;
 };
 export class NotificationConflict extends Error {}
 
 // This sink only writes local records. It has no SMTP or external HTTP transport.
 export class ReportNotifications {
   private readonly path: string;
-  private readonly data: { rules: RecipientRule[]; records: SendRecord[] };
+  private readonly data: { rules: RecipientRule[]; records: SendRecord[]; simulation?: Record<string, "success" | "fail_once" | "always_fail"> };
   constructor(path: string) {
     this.path = resolve(path);
     this.data = existsSync(this.path) ? JSON.parse(readFileSync(this.path, "utf8")) : { rules: [], records: [] };
@@ -37,6 +38,10 @@ export class ReportNotifications {
   }
   rules(owner: string) { return this.data.rules.filter(rule => rule.owner === owner); }
   records(owner: string) { return this.data.records.filter(record => record.owner === owner); }
+  simulation(owner: string) { return this.data.simulation?.[owner] ?? "success"; }
+  setSimulation(owner: string, mode: "success" | "fail_once" | "always_fail") {
+    (this.data.simulation ??= {})[owner] = mode; this.save(); return mode;
+  }
   put(owner: string, input: RuleInput, id?: string) {
     const existing = id ? this.rules(owner).find(rule => rule.id === id) : undefined;
     if (id && !existing) return undefined;
@@ -74,21 +79,36 @@ export class ReportNotifications {
     if (sent) return { ...sent, reason: "该报告已有相同收件人的模拟发送记录，自动触发已去重" };
     return this.send(owner, alert, "auto:" + alert.id, preview.previewHash, "automatic").record;
   }
-  send(owner: string, alert: Alert, key: string, previewHash: string, trigger: "automatic" | "manual" = "manual") {
+  retry(owner: string, alert: Alert, recordId: string, key: string) {
+    const parent = this.records(owner).find(record => record.id === recordId && record.alertId === alert.id);
+    if (!parent) return undefined;
+    if (parent.status !== "failed") throw new NotificationConflict("仅失败记录可以重试；跳过记录请重新预览后补发");
+    return this.send(owner, alert, key, parent.previewHash ?? "", "retry", parent.id);
+  }
+  send(owner: string, alert: Alert, key: string, previewHash: string, trigger: "automatic" | "manual" | "retry" = "manual", parentId?: string) {
     const existing = this.records(owner).find(record => record.key === key);
     if (existing) {
-      if (existing.alertId !== alert.id) throw new NotificationConflict("同一请求标识不能用于不同告警");
+      if (existing.alertId !== alert.id || existing.parentId !== parentId) throw new NotificationConflict("同一请求标识不能用于不同告警或重试");
       return { record: existing, duplicate: true };
     }
     const preview = this.preview(owner, alert);
     if (preview.previewHash !== previewHash) throw new NotificationConflict("收件规则或报告已变化，请重新预览");
+    const sent = this.records(owner).find(record => record.alertId === alert.id && record.status === "simulated" && record.body === preview.body &&
+      JSON.stringify([...record.recipients].sort()) === JSON.stringify(preview.recipients));
+    const simulation = this.simulation(owner);
+    const fails = preview.readiness === "ready" && !sent && simulation !== "success";
     const record: SendRecord = {
       ...preview, id: randomUUID(), owner, alertId: alert.id, key, trigger, account: alert.account, severity: alert.severity,
-      time: new Date().toISOString(), mode: "mock", status: preview.readiness === "ready" ? "simulated" : "skipped",
-      reason: preview.readiness === "ready" ? "模拟投递完成，未发送真实邮件" : preview.readiness === "no_recipients" ? "无匹配且启用的收件规则，已跳过" : "尚无 RCA 报告，已跳过",
+      parentId, attempt: this.records(owner).filter(item => item.alertId === alert.id).reduce((max, item) => Math.max(max, item.attempt ?? 1), 0) + 1, duplicateOf: sent?.id,
+      time: new Date().toISOString(), mode: "mock", status: sent ? "skipped" : fails ? "failed" : preview.readiness === "ready" ? "simulated" : "skipped",
+      reason: sent ? "相同报告已发送给相同收件人，本次请求去重跳过" : fails ? "模拟投递器暂时不可用，未投递，可重试或预览后手动补发" : preview.readiness === "ready" ? "模拟投递完成，未发送真实邮件" : preview.readiness === "no_recipients" ? "无匹配且启用的收件规则，已跳过" : "尚无 RCA 报告，已跳过",
     };
+    if (fails && simulation === "fail_once") (this.data.simulation ??= {})[owner] = "success";
     this.data.records.unshift(record);
-    try { this.save(); } catch (error) { this.data.records = this.data.records.filter(item => item !== record); throw error; }
+    try { this.save(); } catch (error) {
+      this.data.records = this.data.records.filter(item => item !== record);
+      (this.data.simulation ??= {})[owner] = simulation; throw error;
+    }
     return { record, duplicate: false };
   }
 }

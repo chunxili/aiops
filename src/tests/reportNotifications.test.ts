@@ -119,6 +119,76 @@ it("reuses an identical prior manual delivery during automatic recovery", async 
   });
 });
 
+it("records automatic failure and concurrent retry outcomes without duplicate deliveries or stale status regression", async () => {
+  await fixture(async (base, _storage, operations) => {
+    await request(base, "/notification-rules", "POST", rule);
+    await request(base, "/notification-simulation", "PUT", { mode: "fail_once" });
+    const run = await operations.execute(user, "oom", "alert", "wallpaper-prd", "排查");
+    expect(run.status).toBe("completed"); expect(run.notification?.status).toBe("failed");
+    const initial = (await (await request(base, "/notification-records")).json()).records[0];
+    expect(initial).toMatchObject({ trigger: "automatic", status: "failed", attempt: 1 });
+    expect((await (await request(base, "/notification-simulation")).json()).mode).toBe("success");
+    const retryPath = "/" + run.id + "/notification-records/" + initial.id + "/retry";
+    const results = await Promise.all([request(base, retryPath, "POST", { key: "retry-once" }), request(base, retryPath, "POST", { key: "retry-once" })]);
+    expect(results.map(r => r.status).sort()).toEqual([200, 201]);
+    let records = (await (await request(base, "/notification-records")).json()).records;
+    expect(records).toHaveLength(2);
+    expect(records[0]).toMatchObject({ parentId: initial.id, attempt: 2, trigger: "retry", status: "simulated" });
+    const dedup = await (await request(base, retryPath, "POST", { key: "another-click" })).json();
+    expect(dedup.record.status).toBe("skipped"); expect(dedup.record.duplicateOf).toBe(records[0].id);
+    expect((await (await request(base, "/" + run.id)).json()).notification.status).toBe("simulated");
+    // Replaying an older failure response must not regress the successful state.
+    const preview = await (await request(base, "/" + run.id + "/notification-preview")).json();
+    await request(base, "/" + run.id + "/notifications", "POST", { key: "auto:" + run.id, previewHash: preview.previewHash });
+    records = (await (await request(base, "/notification-records")).json()).records;
+    expect(records.filter((r: { status: string }) => r.status === "simulated")).toHaveLength(1);
+    expect((await request(base, retryPath, "POST", { key: "bob" }, "bob")).status).toBe(404);
+  });
+});
+
+it("preserves every failed attempt and retry lineage after restart, then allows manual makeup without resending successes", async () => {
+  await fixture(async (base, storage, operations) => {
+    await request(base, "/notification-rules", "POST", rule);
+    await request(base, "/notification-simulation", "PUT", { mode: "always_fail" });
+    const run = await operations.execute(user, "release_change", "alert", "wallpaper-prd", "排查");
+    let record = (await (await request(base, "/notification-records")).json()).records[0];
+    const retry = await (await request(base, "/" + run.id + "/notification-records/" + record.id + "/retry", "POST", { key: "retry-failed" })).json();
+    expect(retry.record).toMatchObject({ status: "failed", attempt: 2, parentId: record.id });
+    record = retry.record;
+    const persisted = new ReportNotifications(storage);
+    expect(persisted.records("alice")).toHaveLength(2); expect(persisted.simulation("alice")).toBe("always_fail");
+    registerAlertCenter(express(), operations, persisted);
+    expect(persisted.records("alice")).toHaveLength(2);
+    await request(base, "/notification-simulation", "PUT", { mode: "success" });
+    const preview = await (await request(base, "/" + run.id + "/notification-preview")).json();
+    const makeup = await (await request(base, "/" + run.id + "/notifications", "POST", { key: "makeup", previewHash: preview.previewHash })).json();
+    expect(makeup.record).toMatchObject({ trigger: "manual", status: "simulated", attempt: 3 });
+    const replay = await request(base, "/" + run.id + "/notification-records/" + record.parentId + "/retry", "POST", { key: "retry-failed" });
+    expect(replay.status).toBe(200);
+    expect((await (await request(base, "/" + run.id)).json()).notification.status).toBe("simulated");
+    const duplicate = await (await request(base, "/" + run.id + "/notifications", "POST", { key: "makeup-again", previewHash: preview.previewHash })).json();
+    expect(duplicate.record).toMatchObject({ status: "skipped", duplicateOf: makeup.record.id, attempt: 4 });
+  });
+});
+
+it("requires a fresh makeup preview when rules change, and rejects retries of non-failed or foreign records", async () => {
+  await fixture(async (base, _storage, operations) => {
+    const config = await (await request(base, "/notification-rules", "POST", rule)).json();
+    await request(base, "/notification-simulation", "PUT", { mode: "fail_once" });
+    const run = await operations.execute(user, "oom", "alert", "wallpaper-prd", "排查");
+    const failed = (await (await request(base, "/notification-records")).json()).records[0];
+    await request(base, "/notification-rules/" + config.id, "PUT", { ...rule, recipients: ["new@example.com"] });
+    const path = "/" + run.id + "/notification-records/" + failed.id + "/retry";
+    expect((await request(base, path, "POST", { key: "old-rules" })).status).toBe(409);
+    const preview = await (await request(base, "/" + run.id + "/notification-preview")).json();
+    const makeup = await (await request(base, "/" + run.id + "/notifications", "POST", { key: "changed", previewHash: preview.previewHash })).json();
+    expect(makeup.record.recipients).toEqual(["new@example.com"]);
+    expect((await request(base, "/" + run.id + "/notification-records/" + makeup.record.id + "/retry", "POST", { key: "bad" })).status).toBe(409);
+    expect((await request(base, "/notification-simulation", "PUT", { mode: "invalid" })).status).toBe(422);
+    expect((await (await request(base, "/notification-simulation", "GET", undefined, "bob")).json()).mode).toBe("success");
+  });
+});
+
 it("matches account AND severity, merges wildcard rules, ignores disabled rules and deduplicates email addresses", async () => {
   await fixture(async base => {
     const alerts = await seed(base);
