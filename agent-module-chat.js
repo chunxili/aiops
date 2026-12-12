@@ -12,6 +12,12 @@
     const data = message.platform, host = document.createElement('div');
     host.className = 'answer';
     host.innerHTML = '<div class="agent-label">◈ 统一 Agent · 模拟数据' + (data.streaming ? ' · 正在分析' : data.incomplete ? ' · 未完成' : '') + '</div>';
+    const context = data.context || data.trace?.find(event => event.type === 'context')?.context;
+    if (context) {
+      const scope = document.createElement('div'); scope.className = 'trace';
+      scope.textContent = '沿用上下文：' + [context.accounts?.join(' / '), context.cluster, context.workload, context.pod, context.namespace, context.service, context.comparePrevious ? '本月 ↔ 上月' : context.topics?.includes('logs') ? '最近 ' + context.logMinutes + ' 分钟' : context.topics?.includes('cost') ? context.period === 'previous' ? '上月' : '本月' : '当前快照'].filter(Boolean).join(' · ');
+      host.append(scope);
+    }
     if (data.trace?.length) {
       const account = data.trace.find(event => event.type === 'account');
       if (account?.accounts?.length) {
@@ -38,6 +44,11 @@
       host.append(timeline);
     }
     const answer = document.createElement('p'); answer.className = 'stream-answer'; answer.style.whiteSpace = 'pre-wrap'; answer.textContent = data.answer || (data.streaming ? '等待工具证据与分析结论…' : ''); host.append(answer);
+    if (!data.streaming && data.clarification_choices?.length) {
+      const choices = document.createElement('div'); choices.className = 'follow';
+      for (const text of data.clarification_choices) choices.append(button(text, () => { if (busy) return; $('input').value = text; send(); }));
+      host.append(choices);
+    }
     for (const call of data.tool_calls || []) {
       const rows = (call.result.data.snapshots || []).flatMap(snapshot => snapshot.items.map(item => ({ account: snapshot.queryAccount, ...item })));
       if (rows.length) {

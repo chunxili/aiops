@@ -67,6 +67,9 @@ it("rechecks permissions on replay and refuses a mismatched explicit certificate
   expect((await request(base, "/api/agent/chat", body, "replay-user", "EKS")).status).toBe(403);
   const wrong = await (await request(base, "/api/agent/chat", input("prd 续期证书 other.example.com", "wrong-domain"))).json();
   expect(wrong.needs_clarification).toBe(true); expect(wrong.change).toBeUndefined();
+  const logs = input("prd render-worker 日志", "log-replay");
+  expect((await request(base, "/api/agent/chat", logs, "log-user")).status).toBe(200);
+  expect((await request(base, "/api/agent/chat", logs, "log-user", "Log")).status).toBe(403);
 }));
 it("supports certificate lifecycle plans, rejection, and refuses unsupported changes", () => fixture(async base => {
   for (const operation of ["续期", "验证", "部署"]) {

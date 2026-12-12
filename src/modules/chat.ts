@@ -9,18 +9,20 @@ import type { ToolDefinition } from "../tools/definitions.js";
 import type { ToolCall } from "../schemas/agent.js";
 import { accounts, modules, type ModuleName } from "./catalog.js";
 import { ModuleError, ModuleStore, type ChangeInput } from "./store.js";
+import { contextualSnapshot, resolveChatContext, type ChatContext } from "./chatContext.js";
 
 export const platformChatSchema = z.object({ channel: z.literal("platform"), message: z.string().trim().min(1).max(4000), conversation_id: z.string().min(1).max(100), request_id: z.string().min(1).max(100), accounts: z.array(z.enum(accounts)).max(2).optional() }).strict();
 type Input = z.infer<typeof platformChatSchema>;
-type Session = { scope: string[]; message: string; pending?: string; replay: Map<string, { input: string; result: unknown }> };
+type Session = { scope: string[]; message: string; context?: ChatContext; pending?: string; replay: Map<string, { input: string; result: unknown }> };
 export type ChatEvent = { type: string; seq: number; time: string; [key: string]: unknown };
 export type ChatStreamOptions = { signal?: AbortSignal; onEvent?: (event: ChatEvent) => void | Promise<void> };
-const domains: { module: ModuleName; name: string; category: "EKS" | "FinOps" | "Resource"; words: RegExp }[] = [
+const domains: { module: ModuleName; name: string; category: "EKS" | "FinOps" | "Resource" | "Log"; words: RegExp }[] = [
   { module: "eks", name: "query_cluster_status", category: "EKS", words: /集群|节点|pod|eks|render|资源|日志|pending/i },
   { module: "health", name: "query_aws_health", category: "Resource", words: /health|健康事件|维护事件|云事件/i },
   { module: "cost-explorer", name: "query_service_cost", category: "FinOps", words: /费用|成本|账单|cost|finops|spend|ri\/sp|单位成本/i },
   { module: "certificates", name: "query_certificates", category: "Resource", words: /证书|ssl|certificate|域名/i },
   { module: "waf", name: "query_waf", category: "Resource", words: /waf|黑名单|封禁|解封|ipset|防火墙/i },
+  { module: "eks", name: "query_logs", category: "Log", words: /日志|logs?/i },
 ];
 export class PlatformChat {
   private sessions = new Map<string, Session>();
@@ -55,7 +57,7 @@ export class PlatformChat {
     if (previous) {
       if (previous.input !== encoded) throw new ModuleError("请求编号已用于其他问题", 409);
       const cached = previous.result as { tool_calls: ToolCall[]; change?: unknown };
-      if (cached.tool_calls.some(call => !identity.modulePermissions.includes(call.result.category)) || (cached.change && !identity.modulePermissions.includes("Delivery"))) throw new ModuleError("当前权限不允许读取该请求结果", 403);
+      if (cached.tool_calls.some(call => !identity.modulePermissions.includes(call.result.category) || (call.name === "query_logs" && !identity.modulePermissions.includes("EKS"))) || (cached.change && !identity.modulePermissions.includes("Delivery"))) throw new ModuleError("当前权限不允许读取该请求结果", 403);
       await emit("replay", { label: "复用相同请求结果，未重新调用工具或创建变更" });
       const replayed = structuredClone(previous.result) as { answer: string; trace?: ChatEvent[] };
       await output(replayed.answer); replayed.trace = trace;
@@ -64,40 +66,47 @@ export class PlatformChat {
     }
     this.active.add(key);
     try {
-      const message = session.pending ? session.pending + "；" + input.message : input.message;
-      const scopeText = /\bprd\b|\bstg\b|生产|测试|多账号|两个账号|所有账号|全部账号|跨账号/i.test(input.message) ? input.message : message;
-      let scope: string[] = accounts.filter(account => scopeText.toLowerCase().includes(account) || (account.endsWith("prd") ? /\bprd\b|生产/i : /\bstg\b|测试/i).test(scopeText));
-      if (/多账号|两个账号|所有账号|全部账号|跨账号/.test(scopeText)) scope = [...accounts];
-      if (!scope.length) scope = input.accounts?.length ? input.accounts : session.scope;
-      await emit("account", { accounts: scope, source: scopeText !== message || /prd|stg|账号|生产|测试/i.test(message) ? "message" : input.accounts?.length ? "picker" : "conversation", label: scope.length ? "已识别查询账号" : "需要补充账号" });
-      const clarify = (answer: string) => ({ mode: "mock", conversation_id: input.conversation_id, answer, needs_clarification: true, tool_calls: [], accounts: scope });
+      const client = this.model();
+      const resolution = resolveChatContext(input.message, session.context, session.pending, input.accounts, this.store);
+      const { context, effective: message } = resolution;
+      const scope = context.accounts;
+      await emit("account", { accounts: scope, source: resolution.source, label: scope.length ? "已识别查询账号" : "需要补充账号" });
+      await emit("context", { context, label: "当前上下文：" + [context.cluster, context.workload, context.pod, context.namespace, context.service, context.comparePrevious ? "本月对比上月" : context.period === "previous" ? "上月" : context.topics.includes("logs") ? `最近 ${context.logMinutes} 分钟` : "本月/当前快照"].filter(Boolean).join(" · ") });
+      const clarify = (answer: string) => ({ mode: "mock", conversation_id: input.conversation_id, answer, needs_clarification: true, tool_calls: [], accounts: scope, context,
+        clarification_choices: !scope.length ? ["wallpaper-prd", "wallpaper-stg", "两个账号"] : /上月/.test(answer) ? ["费用"] : /日志|集群|资源|工作负载/.test(answer) ? ["render-prd", "render-stg", "render-worker"] : [] });
       let result: unknown;
-      if (!scope.length) { session.pending = message; result = clarify("请指定 wallpaper-prd（生产）、wallpaper-stg（测试），或两个账号一起查询。"); }
+      const semanticPlanNeeded = !(client instanceof MockModelClient) && resolution.question === "你想继续查询集群、日志、AWS Health、费用、证书还是 WAF？";
+      if (resolution.question && !semanticPlanNeeded) { session.pending = resolution.canceled ? undefined : message; result = clarify(resolution.question); session.context = context; }
       else {
-        const client = this.model();
         const demo = client instanceof MockModelClient;
-        let selected = domains.filter(domain => domain.words.test(message));
-        if (!selected.length && /继续|这些|它们|对比|上月|本月/.test(message)) selected = domains.filter(domain => domain.words.test(session.message));
-        if (/全部模块|所有模块|全面检查/.test(message)) selected = [...domains];
+        const namesByTopic = { eks: "query_cluster_status", logs: "query_logs", cost: "query_service_cost", health: "query_aws_health", certificates: "query_certificates", waf: "query_waf" };
+        let selected = domains.filter(domain => context.topics.some(topic => namesByTopic[topic] === domain.name));
         const write = /续期|更新证书|验证证书|部署证书|封禁|解封|加入黑名单|添加黑名单|移除黑名单/.test(message);
-        if (!demo && !write) selected = domains.filter(domain => identity.modulePermissions.includes(modules[domain.module].permission));
+        if (!demo && !write) selected = domains.filter(domain => identity.modulePermissions.includes(modules[domain.module].permission) && identity.modulePermissions.includes(domain.category));
         if (/删除|扩容|重启|回滚|缩容|修改|delete|restart|scale/i.test(message)) result = { ...clarify("当前演示仅支持证书续期、验证、部署和 WAF 封禁/解封的待审批计划。这项变更尚无执行器，不会执行；请换用受支持的变更类型。"), needs_clarification: false };
         else if (!selected.length) { session.pending = message; result = clarify("你想查询集群、AWS Health、费用、证书还是 WAF？变更请说明账号、目标及操作。"); }
         else {
-          for (const domain of selected) if (!identity.modulePermissions.includes(modules[domain.module].permission)) throw new ModuleError("没有" + modules[domain.module].title + "模块权限", 403);
+          for (const domain of selected) if (!identity.modulePermissions.includes(modules[domain.module].permission) || !identity.modulePermissions.includes(domain.category)) throw new ModuleError("没有" + modules[domain.module].title + "或日志模块权限", 403);
           await emit("authorization", { status: "passed", label: "模块权限检查通过；仅开放授权工具" });
           const definitions: ToolDefinition[] = selected.map(domain => ({
             manifest: { name: domain.name, category: domain.category, description: modules[domain.module].title + "：" + domain.words.source, readOnly: true, examples: [], phases: ["query"] }, keywords: [""],
             handler: async () => {
               const module = domain.module === "cost-explorer" && /单位成本/.test(message) ? "unit-cost" : domain.module === "cost-explorer" && /ri\/sp|预留|覆盖率/i.test(message) ? "commitments" : domain.module;
+              const title = domain.name === "query_logs" ? "工作负载日志" : modules[module].title;
               const snapshots = await Promise.all(scope.map(async account => {
-                await emit("tool_start", { tool: domain.name, account, label: "查询" + modules[module].title });
+                await emit("tool_start", { tool: domain.name, account, label: "查询" + title });
                 options.signal?.throwIfAborted();
-                const snapshot = { ...this.store.query(identity.userId, module, { account: account as typeof accounts[number], period: /上月/.test(message) ? "previous" : "current", ...(/\bEC2\b/i.test(message) ? { service: "EC2" as const } : {}) }), queryAccount: account };
+                const base = contextualSnapshot(this.store, identity.userId, module, context, account, domain.name === "query_logs");
+                const snapshot = domain.category === "FinOps" && context.comparePrevious ? (() => {
+                  const current = contextualSnapshot(this.store, identity.userId, module, { ...context, period: "current" }, account);
+                  const previous = contextualSnapshot(this.store, identity.userId, module, { ...context, period: "previous" }, account);
+                  const total = Number(current.summary.total), before = Number(previous.summary.total);
+                  return { ...base, items: [{ account, current: Number(total.toFixed(2)), previous: Number(before.toFixed(2)), delta: Number((total - before).toFixed(2)), changePercent: before ? Number(((total - before) / before * 100).toFixed(2)) : 0, service: context.service ?? "全部服务", currency: "USD" }], summary: { ...current.summary, period: "comparison", previous: before }, comparison: { current: total, previous: before } };
+                })() : base;
                 await emit("tool_result", { tool: domain.name, account, count: snapshot.items.length, label: "查询完成", result: snapshot });
                 return snapshot;
               }));
-              return { tool: domain.name, category: domain.category, readonly: true, summary: modules[module].title + " · " + scope.join(" / "), data: { snapshots } };
+              return { tool: domain.name, category: domain.category, readonly: true, summary: title + " · " + scope.join(" / "), data: { snapshots } };
             },
           }));
           const registry = new ToolRegistry(getAwsProvider(), identity.modulePermissions, definitions);
@@ -107,18 +116,20 @@ export class PlatformChat {
               // Real model planning is constrained to this request's authorized tool catalog.
               await emit("plan_start", { label: demo ? "演示规划器选择模块工具" : "本地模型正在规划授权工具" });
               options.signal?.throwIfAborted();
-              const plan = client.planTools ? await client.planTools(message + "；账号范围：" + scope.join(",") + "；上一轮：" + session.message, registry, options.signal) : undefined;
+              const plan = client.planTools ? await client.planTools(message + "；已解析上下文：" + JSON.stringify(context) + "；上一轮：" + session.message, registry, options.signal) : undefined;
               const planned = plan?.flatMap(step => step.tools) ?? registry.names();
               if (planned.some(name => !registry.names().includes(name))) throw new ModuleError("模型计划包含未授权工具", 403);
               if (!planned.length) throw new ModuleError("模型未能选出工具，请补充查询目标或模块", 422);
               const names = [...new Set(planned)];
+              context.topics = context.topics.filter(topic => names.includes(namesByTopic[topic]));
+              for (const topic of Object.keys(namesByTopic) as (keyof typeof namesByTopic)[]) if (names.includes(namesByTopic[topic]) && !context.topics.includes(topic)) context.topics.push(topic);
               await emit("plan", { tools: names, accounts: scope, planner: demo ? "demo-rule" : "model", label: "工具计划已校验，将按账号并行取证" });
               return { names };
             })
             .addNode("tools", async s => ({ calls: await Promise.all(s.names.map(async name => ({ name, result: await registry.run(name) }))) }))
             .addNode("summarize", async s => {
               await emit("correlation", { accounts: scope, tools: s.names, label: scope.length > 1 ? "按账号保留证据，比较状态、费用与影响范围；关联不等于因果" : "汇总当前账号工具证据" });
-              const request = { message: message + "。请用中文，仅依据工具证据总结，标注假数据，不把相关性当因果。" };
+              const request = { message: message + "；查询上下文：" + JSON.stringify(context) + "。请用中文，仅依据工具证据总结，标注假数据，不把相关性当因果。" };
               if (!demo && client.streamComplete && options.onEvent) {
                 await emit("answer_start", { mode: "model-stream", label: "本地模型增量输出" });
                 let answer = "";
@@ -154,7 +165,8 @@ export class PlatformChat {
               }
             }
           }
-          if (!result) { session.pending = undefined; result = { mode: "mock", conversation_id: input.conversation_id, accounts: scope, planner: client instanceof MockModelClient ? "demo-rule" : "model-with-coverage-check", answer: analyzed.answer + (change ? "\n已生成待审批变更，尚未执行。请核对计划后人工批准，再单独确认模拟执行。" : ""), tool_calls: analyzed.calls, change }; }
+          if (!result) { session.pending = undefined; result = { mode: "mock", conversation_id: input.conversation_id, accounts: scope, context, planner: client instanceof MockModelClient ? "demo-rule" : "model-with-coverage-check", answer: analyzed.answer + (change ? "\n已生成待审批变更，尚未执行。请核对计划后人工批准，再单独确认模拟执行。" : ""), tool_calls: analyzed.calls, change }; }
+          session.context = context;
           session.scope = scope; session.message = selected.map(domain => modules[domain.module].title).join("、") + "；" + message;
         }
       }
@@ -182,6 +194,13 @@ export class PlatformChat {
         if (call.name === "query_aws_health") for (const row of snapshot.items as { title: string; state: string }[]) lines.push(`${row.title}（${row.state}），需要与集群发生时间进一步核对。`);
         if (call.name === "query_certificates") for (const row of snapshot.items as { domain: string; state: string; remainingDays: number }[]) lines.push(`${row.domain}：${row.state}，剩余 ${row.remainingDays} 天。`);
         if (call.name === "query_waf") for (const row of snapshot.items as { name: string; blockCount: number }[]) lines.push(`${row.name}：${row.blockCount} 个封禁网段；本次查询未修改规则。`);
+        if (call.name === "query_logs") {
+          const rows = snapshot.items as { cluster: string; pod: string; level: string; message: string }[];
+          lines.push(`最近 ${snapshot.summary.windowMinutes} 分钟的模拟日志：${rows.length} 条，WARN ${rows.filter(row => row.level === "WARN").length} 条。`);
+          for (const row of rows.slice(0, 3)) lines.push(`${row.cluster}/${row.pod} · ${row.level} · ${row.message}`);
+          if (!rows.length) lines.push("当前筛选范围没有匹配日志；不能由此认定没有故障。");
+        }
+        if (snapshot.summary.period === "comparison") lines.push(`本月 $${Number(snapshot.summary.total).toFixed(2)}，上月 $${Number(snapshot.summary.previous).toFixed(2)}，差额 $${(Number(snapshot.summary.total) - Number(snapshot.summary.previous)).toFixed(2)}。`);
       }
       if (call.name === "query_service_cost") lines.push(`所选账号合计：$${snapshots.reduce((sum, snapshot) => sum + Number(snapshot.summary.total ?? 0), 0).toFixed(2)}（USD；模拟账单）。`);
     }
