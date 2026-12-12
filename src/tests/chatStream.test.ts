@@ -75,7 +75,7 @@ it("cancels work before drafting a change and releases the conversation lock", a
   const store = new ModuleStore(), chat = new PlatformChat(store), controller = new AbortController(), body = input("stg WAF 封禁 192.0.2.79");
   await expect(chat.chat(body, user, { signal: controller.signal, onEvent: event => { if (event.type === "delta") controller.abort(new Error("stopped")); } })).rejects.toThrow("stopped");
   expect(store.query(user.userId, "waf", {}).changes.some(row => row.cidr === "192.0.2.79/32")).toBe(false);
-  await expect(chat.chat({ ...body, message: "stg WAF 黑名单" }, user)).resolves.toHaveProperty("answer");
+  await expect(chat.chat({ ...body, request_id: crypto.randomUUID(), message: "stg WAF 黑名单" }, user)).resolves.toHaveProperty("answer");
 });
 it("decodes fragmented UTF-8, CRLF, heartbeat and multiline SSE data", async () => {
   const events: ChatEvent[] = [];

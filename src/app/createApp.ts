@@ -19,6 +19,7 @@ import { registerModules } from "../modules/routes.js";
 import { ModuleError, ModuleStore } from "../modules/store.js";
 import { PlatformChat, platformChatSchema } from "../modules/chat.js";
 import { streamPlatformChat } from "../modules/chatStream.js";
+import { registerWorkspace } from "../modules/workspaceRoutes.js";
 
 export function createApp() {
   const app = express();
@@ -44,6 +45,7 @@ export function createApp() {
     });
   }
   const trustedIdentity = process.env.AIOPS_TRUST_KEYCLOAK_PROXY === "true";
+  registerWorkspace(app, platformChat, moduleStore);
 
   app.get(["/", "/health"], (req, res) => {
     if (req.path === "/" && req.header("accept")?.includes("text/html")) {

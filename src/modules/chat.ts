@@ -10,6 +10,7 @@ import type { ToolCall } from "../schemas/agent.js";
 import { accounts, modules, type ModuleName } from "./catalog.js";
 import { ModuleError, ModuleStore, type ChangeInput } from "./store.js";
 import { contextualSnapshot, resolveChatContext, type ChatContext } from "./chatContext.js";
+import { WorkspaceStore } from "./workspaceStore.js";
 
 export const platformChatSchema = z.object({ channel: z.literal("platform"), message: z.string().trim().min(1).max(4000), conversation_id: z.string().min(1).max(100), request_id: z.string().min(1).max(100), accounts: z.array(z.enum(accounts)).max(2).optional() }).strict();
 type Input = z.infer<typeof platformChatSchema>;
@@ -25,16 +26,25 @@ const domains: { module: ModuleName; name: string; category: "EKS" | "FinOps" | 
   { module: "eks", name: "query_logs", category: "Log", words: /日志|logs?/i },
 ];
 export class PlatformChat {
-  private sessions = new Map<string, Session>();
   private active = new Set<string>();
-  constructor(private store: ModuleStore, private model: () => ModelClient = getModelClient) {}
+  constructor(private store: ModuleStore, private model: () => ModelClient = getModelClient, readonly workspace = new WorkspaceStore()) {}
+  isActive(owner: string, id: string) { return this.active.has(JSON.stringify([owner, id])); }
   async chat(input: Input, identity: UserIdentity, options: ChatStreamOptions = {}) {
     const trace: ChatEvent[] = [];
+    const progress: Record<string, any> = { answer: "", tool_calls: [], trace };
+    let tracking = false, checkpoint = 0;
     let seq = 0, streamedAnswer = false;
     const emit = async (type: string, data: Record<string, unknown> = {}) => {
       options.signal?.throwIfAborted();
       const event: ChatEvent = { ...data, type, seq: ++seq, time: new Date().toISOString() };
       if (!["delta", "done"].includes(type)) { const { result: _result, ...metadata } = event; trace.push(metadata); }
+      if (type === "delta") progress.answer += String(data.text ?? "");
+      if (type === "tool_result") {
+        let call = progress.tool_calls.find((item: ToolCall) => item.name === data.tool);
+        if (!call) { call = { name: data.tool, result: { tool: data.tool, category: domains.find(domain => domain.name === data.tool)?.category, readonly: true, summary: data.tool, data: { snapshots: [] } } }; progress.tool_calls.push(call); }
+        call.result.data.snapshots.push(data.result);
+      }
+      if (tracking && (type !== "delta" || Date.now() - checkpoint > 200)) { this.workspace.progress(identity.userId, input.conversation_id, input.request_id, progress); checkpoint = Date.now(); }
       await options.onEvent?.(event);
     };
     const output = async (answer: string, mock = true) => {
@@ -50,9 +60,10 @@ export class PlatformChat {
       }
       streamedAnswer = true;
     };
-    const key = identity.userId + ":" + input.conversation_id;
+    const key = JSON.stringify([identity.userId, input.conversation_id]);
     if (this.active.has(key)) throw new ModuleError("当前会话正在处理，请稍后重试", 409);
-    const session: Session = this.sessions.get(key) ?? { scope: [], message: "", replay: new Map() };
+    this.workspace.ensure(identity.userId, input.conversation_id, input.message);
+    const session: Session = this.workspace.session(identity.userId, input.conversation_id);
     const encoded = JSON.stringify(input), previous = session.replay.get(input.request_id);
     if (previous) {
       if (previous.input !== encoded) throw new ModuleError("请求编号已用于其他问题", 409);
@@ -66,6 +77,7 @@ export class PlatformChat {
     }
     this.active.add(key);
     try {
+      this.workspace.start(identity.userId, input.conversation_id, input.request_id, encoded, input.message); tracking = true;
       const client = this.model();
       const resolution = resolveChatContext(input.message, session.context, session.pending, input.accounts, this.store);
       const { context, effective: message } = resolution;
@@ -174,13 +186,12 @@ export class PlatformChat {
       // Clarification can replace a preliminary read-only summary; done carries the authoritative text.
       if (!streamedAnswer) await output(response.answer);
       response.trace = trace;
-      session.replay.set(input.request_id, { input: encoded, result });
-      if (session.replay.size > 100) session.replay.delete(session.replay.keys().next().value!);
-      this.sessions.delete(key); this.sessions.set(key, session);
-      if (this.sessions.size > 500) this.sessions.delete(this.sessions.keys().next().value!);
+      const { replay: _replay, ...saved } = session;
+      this.workspace.finish(identity.userId, input.conversation_id, input.request_id, saved, response); tracking = false;
       await emit("done", { result });
       return structuredClone(result);
-    } finally { this.active.delete(key); }
+    } catch (error) { if (tracking) this.workspace.interrupt(identity.userId, input.conversation_id, input.request_id, progress); throw error; }
+    finally { this.active.delete(key); }
   }
   private summarize(calls: ToolCall[]) {
     const lines = ["已完成只读联动查询（假数据；模拟模型总结）。"];

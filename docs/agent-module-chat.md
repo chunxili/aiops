@@ -53,4 +53,37 @@ SSE 按实际执行顺序返回 `account → authorization → plan_start → pl
 
 变更与模块页共用 `/api/modules/changes` 工作流，必须具有模块权限及 Delivery 权限。聊天仅生成计划，不能直接执行。审批、拒绝及执行须显式人工确认；执行检查资源版本、生命周期及幂等性。请求编号绑定同一问题，变更幂等键稳定；不同问题不能复用同一请求编号。其他尚无执行器的变更（删除集群、扩容等）会明确拒绝执行。
 
-所有云数据和变更均为假数据，不连接真实 AWS。当前会话上下文和请求回放为进程内有界缓存（500 会话、每会话 100 请求），服务重启后缺失上下文需要重新明确账号；前端项目与历史沿用本机存储。生产应替换为身份绑定的持久会话、账号级授权、独立审批人和真实 AWS provider；网关身份头仅可由受信的 Keycloak 代理注入。本次测试证明演示流程与权限检查，不代表本地模型真实意图识别准确率或生产 RCA 准确率。
+所有云数据和变更均为假数据，不连接真实 AWS。本次测试证明演示流程与权限检查，不代表本地模型真实意图识别准确率或生产 RCA 准确率。
+
+## 持久化个人工作空间
+
+当前前端使用后端 `WorkspaceStore` 保存项目、个人对话、消息、工具证据、执行轨迹、待澄清问题、结构化上下文、请求回放与最近选中的对话。默认路径为 `.agent-workspace.json`，可用 `AGENT_WORKSPACE_DATA_FILE` 配置；数据文件已加入 gitignore。保存通过临时文件加原子重命名完成；写入失败回滚内存，损坏文件不会被空白工作空间覆盖。
+
+```mermaid
+flowchart LR
+  UI[Agent Chat 个人历史 / 项目] --> ID[受信网关用户身份 / 本地演示身份]
+  ID --> API[用户隔离的 workspace API]
+  API --> Store[WorkspaceStore 原子持久化]
+  Chat[统一聊天入口] --> Store
+  Store --> Context[恢复账号 / 资源 / 时间 / 澄清状态]
+  Context --> Chat
+```
+
+| 接口 | 用途 |
+| --- | --- |
+| GET `/api/agent/workspace` | 当前用户的项目、会话、消息及选择状态 |
+| POST `/api/agent/workspace/projects` | 创建项目 |
+| PATCH / DELETE `/api/agent/workspace/projects/:id` | 重命名 / 移除分组，对话保留 |
+| POST `/api/agent/workspace/conversations` | 新建本人会话，可关联本人项目 |
+| GET / PATCH / DELETE `/api/agent/workspace/conversations/:id` | 读取、改名、移动分组或删除本人会话 |
+| POST `/api/agent/workspace/selection` | 保存当前选中的会话 |
+
+浏览器不再将完整工作空间写入 localStorage，也不自动导入此前无法确定归属的共享浏览器历史；旧浏览器数据保留原样。新版本产生的对话从后端恢复，刷新或重启后可以继续追问。原始 legacy `/api/agent/conversations` 接口保留兼容，当前界面使用上表中的持久化接口。
+
+每次读写均从服务端身份取得 owner，不接受客户端提供 owner 或伪造助手消息；跨用户读取、移动、改名、删除均返回 404。每轮工具权限仍重新检查，历史中已无权限的分析证据会隐藏，审批卡片读取模块存储中的最新变更状态。已完成请求可在重启后幂等回放，不重复追加消息或创建变更；中断的请求编号不可改成另一个问题继续使用。
+
+流式过程周期性保存部分文字、证据和轨迹。重启时将遗留 running 记录标为 interrupted，已保存部分结果可见，不会自动执行或假装分析完成；继续追问沿用最后一次已完成的上下文。每会话演示上限为 1000 轮，达到上限应新建会话，不会静默删除旧历史。
+
+开启 `NAVIGATION_DEMO=true` 且非 production、非受信网关模式时，个人栏提供 local-user / demo-alice / demo-bob 模拟切换。演示 Cookie 为 HttpOnly、SameSite=Strict，仅用于本地验证隔离，不能作为生产认证。真实 Keycloak 接入沿用 `AIOPS_TRUST_KEYCLOAK_PROXY=true`；网关须校验登录并覆盖身份头，阻止用户绕过网关直连。
+
+当前文件存储面向单进程本地演示，服务重启需保留原文件或持久卷。生产多实例应换成数据库事务、分页查询、备份及保留策略；账号级授权、独立审批人和真实 AWS provider 仍由宿主平台接入。

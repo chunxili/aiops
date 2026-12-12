@@ -106,6 +106,13 @@
     if (!current) current = { title: question.slice(0, 28), messages: [] };
     if (!db.chats.includes(current)) { current.title = question.slice(0, 28); db.chats.unshift(current); }
     const chat = current;
+    if (window.AgentWorkspace) {
+      if (!window.AgentWorkspace.loaded) return;
+      busy = true;
+      try { await window.AgentWorkspace.ensureChat(chat); }
+      catch (error) { alert(error.message); return; }
+      finally { busy = false; }
+    }
     chat.platformId ||= crypto.randomUUID();
     chat.messages.push({ role: 'user', text: question }); $('input').value = '';
     const message = { role: 'assistant', platform: { answer: '', tool_calls: [], trace: [], streaming: true } };
