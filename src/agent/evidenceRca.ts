@@ -1,4 +1,5 @@
 import type { ToolCall, AnalysisFinding } from "../schemas/agent.js";
+import { workloadRca } from "./workloadRca.js";
 
 export type RcaEvidence = {
   id: string;
@@ -76,10 +77,14 @@ export function deriveRca(calls: ToolCall[], now = new Date()): RcaReport {
   if (!facts.length) missing.add("没有具备可用采集时间的运行证据");
   const complete = ["query_cluster_status", "query_logs", "query_alerts"].every(name => calls.some(call => call.name === name));
   if (!complete) missing.add("尚未完成告警、集群和日志的交叉检查");
+  const workload = workloadRca(calls, now);
+  facts.push(...workload.facts);
+  hypotheses.push(...workload.hypotheses);
+  workload.missingEvidence.forEach(item => missing.add(item));
   const status = hypotheses.length ? "hypothesis" : !missing.size && complete ? "no_anomaly" : "insufficient_evidence";
   return {
     status, facts, hypotheses, missingEvidence: [...missing],
-    nextSteps: hypotheses.length
+    nextSteps: workload.nextSteps.length ? workload.nextSteps : hypotheses.length
       ? ["核对对应节点可分配 CPU 与 Pod requests", "对比最近部署和配置变更", "验证假设后再提出需审批的处置方案"]
       : status === "no_anomaly" ? ["当前采样未发现异常，可扩大时间范围继续检查"] : ["补齐缺失证据后重新分析"],
   };

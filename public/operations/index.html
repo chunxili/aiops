@@ -11,7 +11,7 @@
 <form id="run-form">
 <label>入口<select name="source"><option value="chat">Agent Chat</option><option value="alert">告警 RCA</option></select></label>
 <label>账号<select name="account"><option>wallpaper-prd</option><option>wallpaper-stg</option></select></label>
-<label>模拟场景<select name="scenario"><option value="capacity">Pending + CPU 调度证据</option><option value="healthy">健康状态</option><option value="missing">Pending 但缺少调度证据</option><option value="tool_failure">日志工具失败</option></select></label>
+<label>模拟场景<select name="scenario"><option value="capacity">Pending + CPU 调度证据</option><option value="oom">OOMKilled 内存异常</option><option value="crashloop">CrashLoopBackOff 启动失败</option><option value="release_change">最近发布 + 崩溃关联</option><option value="healthy">健康状态</option><option value="missing">Pending 但缺少调度证据</option><option value="tool_failure">日志工具失败</option></select></label>
 <label class="wide">问题<input name="message" value="排查 render-worker 的运行状态和根因" required maxlength="2000"></label>
 <button id="execute" class="primary">运行共享 Agent</button>
 </form>

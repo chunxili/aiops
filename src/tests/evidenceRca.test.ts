@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { deriveRca } from "../agent/evidenceRca.js";
-import { scenarioTools, OperationsService } from "../operations/service.js";
+import { scenarioTools, OperationsService, type Scenario } from "../operations/service.js";
 import { MockAwsProvider } from "../integrations/aws/provider.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,12 +9,52 @@ import type { ToolCall } from "../schemas/agent.js";
 import express from "express";
 import { registerOperations } from "../operations/routes.js";
 
-async function evidence(scenario: "capacity" | "healthy" | "missing") {
+async function evidence(scenario: Scenario) {
   return Promise.all(scenarioTools(scenario, "wallpaper-prd").map(async definition => ({
     name: definition.manifest.name, result: await definition.handler(new MockAwsProvider()),
   })));
 }
 describe("evidence based RCA", () => {
+  it("identifies explicit OOMKilled without inventing CPU shortages", async () => {
+    const report = deriveRca(await evidence("oom"));
+    expect(report.hypotheses.some(h => h.explanation.includes("OOMKilled"))).toBe(true);
+    expect(report.hypotheses.some(h => h.explanation.includes("CPU"))).toBe(false);
+  });
+  it("does not infer OOM from exit code 137 alone", async () => {
+    const calls = await evidence("oom");
+    const data = calls.find(c => c.name === "query_cluster_status")!.result.data;
+    data.pods = [{ cluster: "render-cluster", namespace: "render", workload: "render-worker", state: "Running", exitCode: 137, firstFailureAt: new Date().toISOString() }];
+    const report = deriveRca(calls);
+    expect(report.hypotheses).toEqual([]);
+    expect(report.missingEvidence.join()).toContain("137");
+  });
+  it("links crashing containers to scoped error logs", async () => {
+    const report = deriveRca(await evidence("crashloop"));
+    expect(report.hypotheses.some(h => h.explanation.includes("启动错误"))).toBe(true);
+    expect(report.hypotheses.every(h => h.evidenceIds.every(id => report.facts.some(f => f.id === id)))).toBe(true);
+  });
+  it.each(["account_name", "namespace", "pod", "container", "timestamp"])("rejects mismatched crash log %s", async key => {
+    const calls = await evidence("crashloop");
+    const log = calls.find(c => c.name === "query_logs")!.result.data;
+    if (key === "account_name") log.account_name = "other";
+    else log.events = [{ cluster: "render-cluster", namespace: "render", workload: "render-worker", pod: "render-worker-7bd-abc", container: "worker", timestamp: new Date().toISOString(), level: "ERROR", [key]: "other" }];
+    expect(deriveRca(calls).hypotheses).toEqual([]);
+  });
+  it("correlates matching releases without claiming proven causation", async () => {
+    const report = deriveRca(await evidence("release_change"));
+    const release = report.hypotheses.find(h => h.explanation.includes("最近发布"));
+    expect(release?.evidenceIds).toHaveLength(2);
+    expect(release?.limitations.join()).toContain("不能证明");
+    expect(report.facts.some(f => f.observation.includes("RENDER_ENDPOINT"))).toBe(true);
+  });
+  it.each(["account_name", "namespace", "toImage", "deployedAt", "stale"])("rejects unrelated release %s", async key => {
+    const calls = await evidence("release_change");
+    const release = calls.find(c => c.name === "query_release_changes")!.result.data;
+    if (key === "account_name") release.account_name = "other";
+    else if (key === "stale") release.collectedAt = "2000-01-01";
+    else release.changes = [{ cluster: "render-cluster", namespace: "render", workload: "render-worker", toImage: "render-worker:v2", deployedAt: new Date(Date.now() - 480000).toISOString(), [key]: key === "deployedAt" ? new Date().toISOString() : "other" }];
+    expect(deriveRca(calls).hypotheses.some(h => h.explanation.includes("最近发布"))).toBe(false);
+  });
   it("requires positive observations and matching scheduling events", async () => {
     const report = deriveRca(await evidence("capacity"));
     expect(report.status).toBe("hypothesis");
@@ -76,6 +116,18 @@ it("serves task APIs with owner isolation and validates scenarios", async () => 
     server.close();
     rmSync(directory, { recursive: true });
   }
+});
+
+it.each(["chat", "alert"] as const)("runs deployment correlation through shared %s Agent", async source => {
+  const directory = mkdtempSync(join(tmpdir(), "aiops-release-"));
+  try {
+    const service = new OperationsService(join(directory, "runs.json"));
+    const user = { userId: "alice", username: "alice", roles: [], groups: [], modulePermissions: ["AIOps", "Alert", "EKS", "Log"] };
+    const run = await service.execute(user, "release_change", source, "wallpaper-prd", "关联最近发布分析崩溃");
+    expect(run.status).toBe("completed");
+    expect(run.events.some(e => e.step === "query_release_changes" && e.status === "completed")).toBe(true);
+    expect(run.result?.rca_report?.hypotheses.some(h => h.explanation.includes("最近发布"))).toBe(true);
+  } finally { rmSync(directory, { recursive: true }); }
 });
 
 it("records success, tool failures, feedback and persists user isolated runs", async () => {

@@ -9,7 +9,7 @@ import type { ToolDefinition } from "../tools/definitions.js";
 import type { UserIdentity } from "../auth/identity.js";
 import type { ChatResponse, ToolResult } from "../schemas/agent.js";
 
-export type Scenario = "capacity" | "healthy" | "missing" | "tool_failure";
+export type Scenario = "capacity" | "healthy" | "missing" | "tool_failure" | "oom" | "crashloop" | "release_change";
 export type RunEvent = { time: string; step: string; status: string; durationMs?: number; detail: string };
 export type Run = {
   id: string; owner: string; source: "chat" | "alert"; scenario: Scenario; account: string;
@@ -38,14 +38,27 @@ class TracedRegistry extends ToolRegistry {
 
 export function scenarioTools(scenario: Scenario, account: string): ToolDefinition[] {
   const collectedAt = new Date().toISOString();
-  const pending = scenario === "healthy" ? 0 : 1;
+  const workload = ["oom", "crashloop", "release_change"].includes(scenario);
+  const pending = scenario === "healthy" || workload ? 0 : 1;
+  const scope = { cluster: "render-cluster", namespace: "render", workload: "render-worker" };
+  const timestamp = (minutes: number) => new Date(Date.parse(collectedAt) - minutes * 60_000).toISOString();
+  const pods = workload ? [{ ...scope, name: "render-worker-7bd-abc", container: "worker", image: "render-worker:v2",
+    state: "CrashLoopBackOff", lastTerminationReason: scenario === "oom" ? "OOMKilled" : "Error",
+    exitCode: scenario === "oom" ? 137 : 1, restartCount: 5, firstFailureAt: timestamp(5) }] : [];
   const definitions: { name: string; category: "EKS" | "Log" | "Alert"; data: Record<string, unknown> }[] = [
-    { name: "query_alerts", category: "Alert", data: { alerts: scenario === "healthy" ? [] : [{ name: "PendingPod", severity: "warning" }] } },
+    { name: "query_alerts", category: "Alert", data: { alerts: scenario === "healthy" ? [] : [{ name: workload ? scenario : "PendingPod", severity: "warning" }] } },
     { name: "query_cluster_status", category: "EKS", data: {
       clusters: [{ name: "render-cluster", pods_pending: pending }],
-      events: scenario === "missing" ? [] : [{ cluster: "render-cluster", reason: "FailedScheduling", message: "Insufficient cpu" }],
+      pods,
+      events: scenario === "missing" || workload ? [] : [{ cluster: "render-cluster", reason: "FailedScheduling", message: "Insufficient cpu" }],
     } },
-    { name: "query_logs", category: "Log", data: { events: [] } },
+    { name: "query_logs", category: "Log", data: { events: workload && scenario !== "oom" ? [{ ...scope,
+      pod: pods[0].name, container: "worker", timestamp: timestamp(4), level: "ERROR",
+      message: "Startup failed: required RENDER_ENDPOINT configuration is missing" }] : [] } },
+    ...(workload ? [{ name: "query_release_changes", category: "EKS" as const, data: { changes: scenario === "release_change" ? [{
+      ...scope, fromImage: "render-worker:v1", toImage: "render-worker:v2", deployedAt: timestamp(8),
+      configDiff: { RENDER_ENDPOINT: { before: "http://render.internal", after: null } },
+    }] : [] } }] : []),
   ];
   return definitions.map(item => ({
     manifest: { name: item.name, category: item.category, description: "模拟运行证据查询", readOnly: true, examples: [], phases: ["detect"] },

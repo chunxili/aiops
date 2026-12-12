@@ -25,7 +25,7 @@ export function registerOperations(app: express.Express, service = new Operation
   router.post("/runs", async (req, res, next) => {
     try {
       const input = z.object({
-        scenario: z.enum(["capacity", "healthy", "missing", "tool_failure"]),
+        scenario: z.enum(["capacity", "healthy", "missing", "tool_failure", "oom", "crashloop", "release_change"]),
         source: z.enum(["chat", "alert"]), account: z.enum(["wallpaper-stg", "wallpaper-prd"]),
         message: z.string().min(1).max(2000),
       }).parse(req.body);

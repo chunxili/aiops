@@ -744,7 +744,11 @@ npm.cmd run dev
 
 聊天和告警 RCA 共用 AgentOrchestrator、LangGraph 与 ToolRegistry。RCA 由已采集的数据生成结构化报告，检查账号、集群、采集时间和调度事件，输出观测事实、证据引用、根因假设、缺失证据和验证步骤。假设不自动触发扩容变更。
 
-从运维导航进入「Agent 运行中心 / 证据 RCA」，页面地址为 /operations。可运行 capacity、healthy、missing、tool_failure 四种假数据场景，聊天与告警入口使用相同的 Agent。当前规则覆盖 Pending Pod 与 CPU 调度证据，不声称覆盖所有故障根因。
+从运维导航进入「Agent 运行中心 / 证据 RCA」，页面地址为 /operations。可运行 capacity、oom、crashloop、release_change、healthy、missing、tool_failure 七种假数据场景，聊天与告警入口使用相同的 Agent，不依赖 HolmesGPT。
+
+RCA 覆盖 Pending CPU 调度证据、明确的 OOMKilled 终止原因、CrashLoopBackOff 同 Pod/容器错误日志，以及最近发布关联。退出码 137 不会单独判为 OOM。发布关联要求同账号、集群、命名空间、工作负载、目标镜像，且发布发生在故障前 30 分钟内；日志关联限定同容器及故障后 10 分钟内。证据须有近期采集时间。报告展示证据编号、配置差异、假设限制和验证步骤，时间关联不会直接认定发布为根因，也不会自动回滚。
+
+演示数据在 `src/operations/service.ts` 中生成。生产接入时需要用实际容器状态、上一实例日志、发布审计与指标替换这些数据；当前规则不声称覆盖所有故障根因。
 
 任务轨迹记录工具开始、完成、失败、采集结果和实际耗时。任务与反馈保存在 .operations-runs.json，可通过 OPERATIONS_DATA_FILE 指定路径。此存储适用于单进程演示，重启时未完成任务标为 interrupted。使用可信身份网关时，运行中心要求 AIOps 权限，各用户只能查看和评价自己的任务。
 
