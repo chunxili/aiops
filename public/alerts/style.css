@@ -18,3 +18,13 @@
 #detail li { line-height: 1.8; } td { white-space: pre-wrap; overflow-wrap: anywhere; }
 .alert-chat-report { border: 1px solid #dce5ef; border-radius: 10px; padding: 20px; margin: 15px 0; }
 .alert-chat-answer { white-space: pre-wrap; line-height: 1.85; margin: 20px 0; }
+dialog { width: min(850px, 94vw); max-height: 88vh; overflow: auto; border: 1px solid #ccd9e6; border-radius: 10px; padding: 24px; color: #243346; }
+dialog::backdrop { background: #152a4266; }
+.rule-editor { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 20px; }
+.rule-editor .wide, .rule-editor .actions { grid-column: 1 / -1; }
+.rule-editor textarea { font: inherit; border: 1px solid #ced9e4; border-radius: 5px; padding: 10px; resize: vertical; }
+.toggle { display: flex; align-items: center; }
+.recipient-rule, .send-record { border: 1px solid #dee5ed; border-radius: 6px; padding: 14px; margin: 12px 0; background: white; overflow-wrap: anywhere; }
+.recipient-rule .actions { margin: 10px 0 0; }
+.delivery-records { margin-top: 30px; padding-top: 20px; border-top: 1px solid #dee5ed; }
+@media(max-width:580px) { .rule-editor { grid-template-columns: 1fr; } dialog { padding: 15px; } }

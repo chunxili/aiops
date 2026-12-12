@@ -4,8 +4,10 @@ import { z } from "zod";
 import { extractIdentity, type UserIdentity } from "../auth/identity.js";
 import { OperationsService } from "./service.js";
 import { alertDetail, alertScenarios } from "./alertContext.js";
+import { NotificationConflict, recipientRuleSchema, ReportNotifications } from "./reportNotifications.js";
 
-export function registerAlertCenter(app: express.Express, service: OperationsService) {
+export function registerAlertCenter(app: express.Express, service: OperationsService,
+  notifications = new ReportNotifications(process.env.RCA_NOTIFICATION_DATA_FILE ?? service.storagePath + ".notifications")) {
   app.get("/alert-center", (_req, res) => res.sendFile(resolve("public/alerts/index.html")));
   app.use("/alert-center/assets", express.static(resolve("public/alerts"), { index: false, dotfiles: "deny" }));
   const router = express.Router();
@@ -32,6 +34,37 @@ export function registerAlertCenter(app: express.Express, service: OperationsSer
   router.get("/", (_req, res) => res.json({ mode: "mock", alerts: service.list(res.locals.user.userId).filter(run => run.source === "alert").map(alertDetail) }));
   router.post("/demo", async (_req, res, next) => {
     try { await seed(res.locals.user); res.status(201).json({ mode: "mock" }); } catch (error) { next(error); }
+  });
+  router.get("/notification-rules", (_req, res) => res.json({ rules: notifications.rules(res.locals.user.userId), mode: "mock" }));
+  router.post("/notification-rules", (req, res, next) => {
+    try { res.status(201).json(notifications.put(res.locals.user.userId, recipientRuleSchema.parse(req.body))); } catch (error) { next(error); }
+  });
+  router.put("/notification-rules/:ruleId", (req, res, next) => {
+    try {
+      const rule = notifications.put(res.locals.user.userId, recipientRuleSchema.parse(req.body), req.params.ruleId);
+      if (!rule) { res.sendStatus(404); return; } res.json(rule);
+    } catch (error) { next(error); }
+  });
+  router.delete("/notification-rules/:ruleId", (req, res) => {
+    res.sendStatus(notifications.remove(res.locals.user.userId, req.params.ruleId) ? 204 : 404);
+  });
+  router.get("/notification-records", (_req, res) => res.json({ records: notifications.records(res.locals.user.userId), mode: "mock" }));
+  router.get("/:id/notification-preview", (req, res) => {
+    const run = service.get(res.locals.user.userId, req.params.id);
+    if (!run || run.source !== "alert") { res.sendStatus(404); return; }
+    res.json(notifications.preview(res.locals.user.userId, alertDetail(run)));
+  });
+  router.post("/:id/notifications", (req, res, next) => {
+    try {
+      const run = service.get(res.locals.user.userId, req.params.id);
+      if (!run || run.source !== "alert") { res.sendStatus(404); return; }
+      const { key, previewHash } = z.object({ key: z.string().trim().min(1).max(100), previewHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(req.body);
+      const result = notifications.send(res.locals.user.userId, alertDetail(run), key, previewHash);
+      res.status(result.duplicate ? 200 : 201).json(result);
+    } catch (error) {
+      if (error instanceof NotificationConflict) { res.status(409).json({ detail: error.message }); return; }
+      next(error);
+    }
   });
   router.get("/:id", (req, res) => {
     const run = service.get(res.locals.user.userId, req.params.id);

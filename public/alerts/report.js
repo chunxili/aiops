@@ -8,8 +8,14 @@ window.AlertUI = (() => {
   async function api(path, method = 'GET', body, signal) {
     const response = await fetch('/api/alert-center' + path, { method, signal,
       headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
-    if (!response.ok) throw new Error(response.status === 403 ? '没有访问告警证据的权限' : response.status === 404 ? '告警不存在或不属于当前用户' : '请求失败：' + response.status);
-    return response.json();
+    if (!response.ok) {
+      if (response.status === 409) {
+        const error = await response.json().catch(() => null);
+        throw new Error(error?.detail || '配置已变化，请重新预览');
+      }
+      throw new Error(response.status === 403 ? '没有访问告警证据的权限' : response.status === 404 ? '记录不存在或不属于当前用户' : '请求失败：' + response.status);
+    }
+    return response.status === 204 ? null : response.json();
   }
   function report(host, alert) {
     const data = alert.report;

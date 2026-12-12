@@ -89,6 +89,7 @@ export class OperationsService {
     writeFileSync(this.path + ".tmp", JSON.stringify(this.runs), { mode: 0o600 });
     renameSync(this.path + ".tmp", this.path);
   }
+  get storagePath() { return this.path; }
   list(owner: string) { return this.runs.filter(run => run.owner === owner); }
   get(owner: string, id: string) { return this.list(owner).find(run => run.id === id); }
   async followUp(user: UserIdentity, id: string, question: string) {

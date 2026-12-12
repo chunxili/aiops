@@ -9,7 +9,9 @@ function detail(id) {
   const actions = el('div', null, 'actions');
   const chat = el('a', '进入 Agent Chat 继续追问', 'primary action'); chat.href = alert.chatUrl;
   const trace = el('a', '查看任务轨迹', 'action'); trace.href = '/operations?run=' + encodeURIComponent(id);
-  actions.append(chat, trace); host.append(actions); report(host, alert); list();
+  const notify = el('button', '预览 / 模拟发送 RCA 报告'); notify.type = 'button';
+  notify.onclick = () => window.AlertNotifications.preview(alert.id);
+  actions.append(chat, trace, notify); host.append(actions); report(host, alert); list();
 }
 function list() {
   const visible = alerts.filter(alert => (! $('account').value || alert.account === $('account').value) &&
