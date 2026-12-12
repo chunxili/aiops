@@ -740,27 +740,17 @@ npm.cmd run dev
 
 从 Chrome、Edge、Firefox 导出的书签 HTML 可在页面导入。导出包含自己添加的书签及项目、环境、服务类型和标签。重新导入时默认设为私有。收藏当前网页可将「收藏到 AIOps」拖到浏览器书签栏，在目标网页点击后填写分类并保存。浏览器限制书签脚本的页面仍可在 AIOps 中手动添加地址。
 
-## HolmesGPT 故障分析
+## 基于证据的 RCA 与 Agent 运行中心
 
-HolmesGPT 接入现有 `POST /api/agent/chat`。配置 `HOLMESGPT_BASE_URL` 后，拥有 AIOps 模块权限的故障排查请求由现有工具注册表采集只读证据，再调用 HolmesGPT 的 `POST /api/chat` 生成根因分析。原有工具调用和 findings 仍返回并保存在会话中。故障分析仅向 HolmesGPT 发送问题、工具摘要和 findings。
+聊天和告警 RCA 共用 AgentOrchestrator、LangGraph 与 ToolRegistry。RCA 由已采集的数据生成结构化报告，检查账号、集群、采集时间和调度事件，输出观测事实、证据引用、根因假设、缺失证据和验证步骤。假设不自动触发扩容变更。
 
-1. 按 [HolmesGPT Docker 安装文档](https://holmesgpt.dev/latest/installation/docker-compose-installation/) 启动独立 HTTP 服务，并配置支持工具调用的模型。运行这套证据分析集成时，请禁用 HolmesGPT 的外部数据源、Bash、联网和修复工具，不挂载 AWS 凭据或 kubeconfig。该实例应仅对 AIOps 后端开放。
-2. 在启动 AIOps 的 PowerShell 中设置以下变量。服务端口以 HolmesGPT 实际配置为准。`HOLMESGPT_MODEL` 可选，其值是 HolmesGPT `modelList` 中的名称。
+从运维导航进入「Agent 运行中心 / 证据 RCA」，页面地址为 /operations。可运行 capacity、healthy、missing、tool_failure 四种假数据场景，聊天与告警入口使用相同的 Agent。当前规则覆盖 Pending Pod 与 CPU 调度证据，不声称覆盖所有故障根因。
 
-```powershell
-$env:HOLMESGPT_BASE_URL = "http://127.0.0.1:5050"
-$env:MODEL_PROVIDER = "mock"
-npm.cmd run dev
-```
+任务轨迹记录工具开始、完成、失败、采集结果和实际耗时。任务与反馈保存在 .operations-runs.json，可通过 OPERATIONS_DATA_FILE 指定路径。此存储适用于单进程演示，重启时未完成任务标为 interrupted。使用可信身份网关时，运行中心要求 AIOps 权限，各用户只能查看和评价自己的任务。
 
-3. 使用现有 Agent Chat 或直接请求接口验证。
+运行指标包括执行成功率、平均和 P95 耗时、工具失败、证据不足和有帮助反馈。执行成功表示调查完成，不代表根因已确认。Token 与成本尚未采集，返回 null。
 
-```powershell
-$body = @{ message = "帮我诊断 Pod 启动失败的原因" } | ConvertTo-Json
-Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/agent/chat" -Method Post -ContentType "application/json" -Body ([Text.Encoding]::UTF8.GetBytes($body))
-```
-
-成功时 `analysis_plan` 包含 `holmes-rca`。服务不可用时返回 `holmes-rca-error` 和已采集的证据。默认启动使用模拟数据。真实多账号采集通过下方的只读工具网关启用。
+接口包括 GET /api/operations/runs、GET /api/operations/runs/:id、POST /api/operations/runs、GET /api/operations/metrics 和 PUT /api/operations/runs/:id/feedback。
 
 ### 多账号只读工具网关
 
@@ -775,7 +765,7 @@ $env:AWS_PROFILE = 'aiops-jump'
 $env:AIOPS_AWS_TARGETS = '[{"account":"wallpaper-stg","cluster":"wallpaper-stg","region":"ap-southeast-1","roleArn":"arn:aws:iam::123456789012:role/AIOpsReadOnly","logGroup":"/aws/eks/wallpaper-stg/application","groups":["/aiops/wallpaper-stg"]}]'
 ```
 
-Backstage 的 Agent Chat 通过现有可信网关提交 `POST /api/agent/chat`，请求体示例为 `{"message":"排查 Pod 重启","target":{"account":"wallpaper-stg","cluster":"wallpaper-stg"}}`。目标从服务端配置解析，浏览器不能指定角色或日志组。日常查询和 HolmesGPT RCA 共用这个工具注册表。真实模式目前有 EKS 集群元数据和 CloudWatch 日志计数，过滤日志限最近 30 分钟和单页最多 40 条。应用在每个请求内复用临时凭据。目标角色仅需获准读取指定 EKS 集群和日志组。当前会话由应用进程内保存。
+Backstage 的 Agent Chat 通过现有可信网关提交 `POST /api/agent/chat`，请求体示例为 `{"message":"排查 Pod 重启","target":{"account":"wallpaper-stg","cluster":"wallpaper-stg"}}`。目标从服务端配置解析，浏览器不能指定角色或日志组。日常查询和共享 Agent RCA 共用这个工具注册表。真实模式目前有 EKS 集群元数据和 CloudWatch 日志计数，过滤日志限最近 30 分钟和单页最多 40 条。应用在每个请求内复用临时凭据。目标角色仅需获准读取指定 EKS 集群和日志组。当前会话由应用进程内保存。
 
 AWS MCP 和 DeepWiki 可以在 ToolRegistry 增加适配器。对 AWS MCP 映射具体的只读业务工具，由网关解析账号和授权。DeepWiki 使用显式允许的仓库，可用于查阅代码上下文。将实时证据与仓库文档分别标注来源。
 
@@ -784,25 +774,3 @@ AWS MCP 和 DeepWiki 可以在 ToolRegistry 增加适配器。对 AWS MCP 映射
 AWS 查询默认经固定的 AWS CLI 命令执行。要切换到 MCP，在对应的 `AIOPS_AWS_TARGETS` 记录中加上 `"mcpUrl":"http://127.0.0.1:5051/mcp"`。每个桥接进程仅绑定一个账号、集群和日志组。为桥接进程配置 Jump 账号凭据，把同一目标记录（去掉 `mcpUrl`）作为 `AIOPS_AWS_MCP_BINDING`，再运行 `npm.cmd run build` 和 `npm.cmd run start:aws-mcp`。多个目标分别配置端口。这个桥接服务使用 Streamable HTTP，只接受本机请求，公开的工具仅为 `eks_describe_cluster` 和 `cloudwatch_sample_logs`。
 
 如需仓库文档，在目标记录中添加 `"deepWikiRepo":"owner/public-repo"`。拥有 ServiceCatalog 权限的用户可通过统一工具网关查询。DeepWiki 只接收配置中的公开仓库名和固定文档问题。用户原文、AWS 日志和凭据不会发往 DeepWiki。
-
-HolmesGPT 可根据证据最多补查两次。每次只可请求一个尚未执行且当前用户有权访问的工具。授权资源和参数均由服务端决定。补查运行记录随原有会话保存。
-
-### 内网部署 · 官方 HolmesGPT 与 Qwen3.5
-
-`deploy/holmes/compose.yaml` 使用官方 HolmesGPT 镜像，默认发布到本机 `127.0.0.1:5050`，模型固定走 `qwen35-internal` 这一个别名。容器只挂载项目内的配置。AWS、Kubernetes 凭据和工具执行留在 AIOps。部署环境可通过防火墙或网络策略将 HolmesGPT 的出站访问限制到内网推理端点；Compose 本身不提供出站白名单。如果所有代码上下文也须留在内网，请保持 `deepWikiRepo` 未配置。
-
-先设置 Qwen3.5 的 OpenAI 兼容地址（带 `/v1`）以及模型服务实际暴露的模型 ID。以下示例假定 Qwen3.5 运行在 Docker 宿主机。若运行在其他内网机器，将地址换成 HolmesGPT 容器可访问的内网地址。模型网关要求认证时，通过环境注入 `AIOPS_QWEN_API_KEY`。
-
-```powershell
-$env:AIOPS_QWEN_BASE_URL = 'http://host.docker.internal:11434/v1'
-$env:AIOPS_QWEN_MODEL = 'qwen3.5'
-docker compose -f deploy/holmes/compose.yaml up --detach
-Invoke-RestMethod 'http://127.0.0.1:5050/healthz'
-$test = @{ ask = '请回答连通测试成功'; model = 'qwen35-internal' } | ConvertTo-Json
-Invoke-RestMethod 'http://127.0.0.1:5050/api/chat' -Method Post -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($test))
-$env:HOLMESGPT_BASE_URL = 'http://127.0.0.1:5050'
-$env:HOLMESGPT_MODEL = 'qwen35-internal'
-npm.cmd run dev
-```
-
-投产前可通过 `AIOPS_HOLMES_IMAGE` 固定到已验证的官方镜像标签或摘要。

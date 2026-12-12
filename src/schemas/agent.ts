@@ -54,6 +54,7 @@ export type SelfHealingProposal = {
 };
 
 export type ChatResponse = {
+  rca_report?: import("../agent/evidenceRca.js").RcaReport;
   answer: string;
   conversation_id?: string;
   needs_clarification?: boolean;

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent 运行中心 · AIOps</title>
+<link rel="stylesheet" href="/operations/assets/style.css">
+<body>
+<aside><strong>◈ AIOps</strong><nav><a href="/navigation">运维导航</a><a href="/agent-chat/demo/">Agent Chat</a><a href="/operations" aria-current="page">Agent 运行中心</a></nav><small>模拟数据 · 实际任务轨迹</small></aside>
+<main>
+<header><div><h1>Agent 运行中心</h1><p>基于证据的 RCA、执行轨迹与运行指标</p></div><button id="refresh">刷新</button></header>
+<div class="metrics" id="metrics"></div>
+<form id="run-form">
+<label>入口<select name="source"><option value="chat">Agent Chat</option><option value="alert">告警 RCA</option></select></label>
+<label>账号<select name="account"><option>wallpaper-prd</option><option>wallpaper-stg</option></select></label>
+<label>模拟场景<select name="scenario"><option value="capacity">Pending + CPU 调度证据</option><option value="healthy">健康状态</option><option value="missing">Pending 但缺少调度证据</option><option value="tool_failure">日志工具失败</option></select></label>
+<label class="wide">问题<input name="message" value="排查 render-worker 的运行状态和根因" required maxlength="2000"></label>
+<button id="execute" class="primary">运行共享 Agent</button>
+</form>
+<p id="notice" role="status"></p>
+<div class="workspace"><section><h2>任务记录</h2><label>筛选状态<select id="filter"><option value="">全部</option><option value="completed">已完成</option><option value="failed">失败</option><option value="interrupted">已中断</option><option value="running">运行中</option></select></label><div id="runs"></div></section>
+<section id="detail"><h2>选择任务查看证据与轨迹</h2><p>健康与缺少证据场景也会生成报告，并分别标明检查结果。</p></section></div>
+</main><script src="/operations/assets/main.js"></script></body>
+</html>

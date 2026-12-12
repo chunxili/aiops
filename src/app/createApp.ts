@@ -11,11 +11,13 @@ import { registerNavigation } from "../navigation/routes.js";
 import { chatRequestSchema } from "../schemas/agent.js";
 import { isReadOnlyViolation, ToolPermissionError, ToolRegistry, UnknownToolError } from "../tools/registry.js";
 import { toolDefinitions } from "../tools/definitions.js";
+import { registerOperations } from "../operations/routes.js";
 
 export function createApp() {
   const app = express();
   registerNavigation(app);
   app.use(express.json());
+  registerOperations(app);
   const liveAws = process.env.AIOPS_AWS_MODE === "assume-role";
   if (liveAws && process.env.AIOPS_TRUST_KEYCLOAK_PROXY !== "true") {
     throw new Error("Live AWS mode requires AIOPS_TRUST_KEYCLOAK_PROXY=true.");

@@ -1,0 +1,124 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { resolve } from "node:path";
+import { AgentOrchestrator } from "../agent/orchestrator.js";
+import { MockModelClient } from "../agent/modelAdapter.js";
+import { MockAwsProvider } from "../integrations/aws/provider.js";
+import { ToolRegistry } from "../tools/registry.js";
+import type { ToolDefinition } from "../tools/definitions.js";
+import type { UserIdentity } from "../auth/identity.js";
+import type { ChatResponse, ToolResult } from "../schemas/agent.js";
+
+export type Scenario = "capacity" | "healthy" | "missing" | "tool_failure";
+export type RunEvent = { time: string; step: string; status: string; durationMs?: number; detail: string };
+export type Run = {
+  id: string; owner: string; source: "chat" | "alert"; scenario: Scenario; account: string;
+  status: "running" | "completed" | "failed" | "interrupted"; startedAt: string; finishedAt?: string;
+  durationMs?: number; events: RunEvent[]; result?: ChatResponse; error?: string;
+  feedback?: "helpful" | "unhelpful"; tokens: null; cost: null; mode: "mock";
+};
+
+class TracedRegistry extends ToolRegistry {
+  constructor(definitions: ToolDefinition[], permissions: string[], private readonly record: (event: RunEvent) => void) {
+    super(new MockAwsProvider(), permissions, definitions);
+  }
+  async run(name: string): Promise<ToolResult> {
+    const start = performance.now();
+    this.record({ time: new Date().toISOString(), step: name, status: "running", detail: "开始只读取证" });
+    try {
+      const result = await super.run(name);
+      this.record({ time: new Date().toISOString(), step: name, status: "completed", durationMs: performance.now() - start, detail: result.summary });
+      return result;
+    } catch (error) {
+      this.record({ time: new Date().toISOString(), step: name, status: "failed", durationMs: performance.now() - start, detail: "工具执行失败" });
+      throw error;
+    }
+  }
+}
+
+export function scenarioTools(scenario: Scenario, account: string): ToolDefinition[] {
+  const collectedAt = new Date().toISOString();
+  const pending = scenario === "healthy" ? 0 : 1;
+  const definitions: { name: string; category: "EKS" | "Log" | "Alert"; data: Record<string, unknown> }[] = [
+    { name: "query_alerts", category: "Alert", data: { alerts: scenario === "healthy" ? [] : [{ name: "PendingPod", severity: "warning" }] } },
+    { name: "query_cluster_status", category: "EKS", data: {
+      clusters: [{ name: "render-cluster", pods_pending: pending }],
+      events: scenario === "missing" ? [] : [{ cluster: "render-cluster", reason: "FailedScheduling", message: "Insufficient cpu" }],
+    } },
+    { name: "query_logs", category: "Log", data: { events: [] } },
+  ];
+  return definitions.map(item => ({
+    manifest: { name: item.name, category: item.category, description: "模拟运行证据查询", readOnly: true, examples: [], phases: ["detect"] },
+    keywords: ["集群", "故障", "查询", "异常", "RCA"],
+    handler: async () => {
+      if (scenario === "tool_failure" && item.name === "query_logs") throw new Error("Simulated logs timeout");
+      return { tool: item.name, category: item.category, readonly: true, summary: "模拟证据已采集",
+        data: { ...item.data, account_name: account, collectedAt } };
+    },
+  }));
+}
+
+export class OperationsService {
+  private readonly path: string;
+  private readonly runs: Run[];
+  constructor(path = process.env.OPERATIONS_DATA_FILE ?? ".operations-runs.json") {
+    this.path = resolve(path);
+    this.runs = existsSync(this.path) ? JSON.parse(readFileSync(this.path, "utf8")) : [];
+    for (const run of this.runs) {
+      if (run.status === "running") {
+        run.status = "interrupted"; run.finishedAt = new Date().toISOString(); run.error = "服务重启，任务中断";
+      }
+    }
+    this.save();
+  }
+  private save() {
+    writeFileSync(this.path + ".tmp", JSON.stringify(this.runs), { mode: 0o600 });
+    renameSync(this.path + ".tmp", this.path);
+  }
+  list(owner: string) { return this.runs.filter(run => run.owner === owner); }
+  get(owner: string, id: string) { return this.list(owner).find(run => run.id === id); }
+  feedback(owner: string, id: string, value: "helpful" | "unhelpful") {
+    const run = this.get(owner, id);
+    if (!run) return undefined;
+    run.feedback = value; this.save(); return run;
+  }
+  async execute(user: UserIdentity, scenario: Scenario, source: "chat" | "alert", account: string, message: string) {
+    const start = performance.now();
+    const run: Run = {
+      id: randomUUID(), owner: user.userId, source, scenario, account, status: "running",
+      startedAt: new Date().toISOString(), events: [], tokens: null, cost: null, mode: "mock",
+    };
+    this.runs.unshift(run); this.save();
+    const record = (event: RunEvent) => { run.events.push(event); this.save(); };
+    const registry = new TracedRegistry(scenarioTools(scenario, account), user.modulePermissions, record);
+    try {
+      record({ time: new Date().toISOString(), step: "shared-agent", status: "running", detail: "聊天与告警共用 LangGraph Agent" });
+      const orchestrator = new AgentOrchestrator(new MockModelClient(), registry);
+      run.result = await orchestrator.chat({ message: "集群 RCA 查询：" + message, request_type: "rca" }, user);
+      run.status = "completed";
+      record({ time: new Date().toISOString(), step: "report", status: "completed", detail: run.result.rca_report?.status ?? "unknown" });
+    } catch {
+      run.status = "failed"; run.error = "取证失败，请查看任务轨迹并重新运行";
+    } finally {
+      run.finishedAt = new Date().toISOString(); run.durationMs = performance.now() - start;
+      this.save();
+    }
+    return run;
+  }
+  metrics(owner: string) {
+    const runs = this.list(owner);
+    const completed = runs.filter(run => run.status === "completed");
+    const terminal = runs.filter(run => run.status !== "running");
+    const durations = terminal.map(run => run.durationMs).filter((value): value is number => typeof value === "number").sort((a, b) => a - b);
+    return {
+      total: runs.length, completed: completed.length, failed: runs.filter(run => run.status === "failed").length,
+      successRate: terminal.length ? completed.length / terminal.length : null,
+      averageMs: durations.length ? durations.reduce((sum, value) => sum + value, 0) / durations.length : null,
+      p95Ms: durations.length ? durations[Math.ceil(durations.length * 0.95) - 1] : null,
+      toolFailures: runs.flatMap(run => run.events).filter(event => event.status === "failed").length,
+      insufficientEvidence: completed.filter(run => run.result?.rca_report?.status === "insufficient_evidence").length,
+      helpful: runs.filter(run => run.feedback === "helpful").length,
+      tokens: null, cost: null, mode: "mock",
+    };
+  }
+}

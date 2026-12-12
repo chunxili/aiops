@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { createApp } from "../app/createApp.js";
 
-it("routes alert RCA through the shared agent and Holmes without creating a change", async () => {
+it("routes alert RCA through the shared agent without creating a change or calling Holmes", async () => {
   vi.stubEnv("MODEL_PROVIDER", "mock");
   vi.stubEnv("HOLMESGPT_BASE_URL", "http://holmes.test");
   const originalFetch = globalThis.fetch;
@@ -24,8 +24,9 @@ it("routes alert RCA through the shared agent and Holmes without creating a chan
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.delivery_change_id).toBeUndefined();
-    expect(body.answer).toContain("Capacity");
-    expect(body.analysis_plan.some((step: { phase: string }) => step.phase === "holmes-rca")).toBe(true);
+    expect(body.rca_report.status).toBe("insufficient_evidence");
+    expect(body.answer).toContain("缺失证据");
+    expect(holmes.mock.calls.some(([url]) => String(url).startsWith("http://holmes.test"))).toBe(false);
   } finally {
     server.close();
     holmes.mockRestore();

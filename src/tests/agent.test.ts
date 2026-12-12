@@ -79,9 +79,8 @@ describe("agent route", () => {
         "query_runbook_recommendations",
       ]),
     );
-    expect(body.findings.map((finding: { title: string }) => finding.title)).toContain("形成初步根因假设");
-    expect(body.self_healing_proposals[0].requiresApproval).toBe(true);
-    expect(body.self_healing_proposals[0].actionType).toBe("scale_service");
+    expect(body.rca_report.status).toBe("insufficient_evidence");
+    expect(body.self_healing_proposals).toEqual([]);
   });
 
   it("resolves service context before correlated incident analysis", async () => {
@@ -94,7 +93,7 @@ describe("agent route", () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.tool_calls.map((call: { name: string }) => call.name)).toContain("query_service_context");
-    expect(body.findings.map((finding: { title: string }) => finding.title)).toContain("已定位服务上下文：platform-api");
+    expect(body.rca_report.missingEvidence.length).toBeGreaterThan(0);
     expect(body.analysis_plan.every((step: { confidence?: number }) => typeof step.confidence === "number")).toBe(true);
     expect(body.analysis_plan.flatMap((step: { signals?: string[] }) => step.signals ?? [])).toContain("service:platform-api");
   });

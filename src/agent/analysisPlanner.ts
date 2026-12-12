@@ -7,6 +7,7 @@ import type {
 import type { ToolRegistry } from "../tools/registry.js";
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 import type { ModelClient } from "./modelAdapter.js";
+import { deriveRca, rcaFindings } from "./evidenceRca.js";
 import { serviceCatalog, type ServiceResolution } from "../catalog/serviceCatalog.js";
 
 export type AnalysisPlanResult = {
@@ -247,93 +248,12 @@ export class AnalysisPlanner {
     ];
   }
 
-  private deriveFindings(toolCalls: ToolCall[], serviceResolution?: ServiceResolution): AnalysisFinding[] {
-    if (this.registry.liveEvidence) {
-      return toolCalls.map(({ name, result }) => ({
-        severity: "info", title: name, detail: result.summary, evidence: [name],
-      }));
-    }
-    const names = new Set(toolCalls.map((call) => call.name));
-    const findings: AnalysisFinding[] = [];
-
-    if (serviceResolution) {
-      const prod = serviceResolution.service.environments.find((environment) => environment.name === "prod");
-      findings.push({
-        severity: "info",
-        title: `已定位服务上下文：${serviceResolution.service.name}`,
-        detail: `匹配方式：${serviceResolution.matchedBy}；负责人：${serviceResolution.service.owner}；生产集群：${prod?.cluster ?? "未配置"}；namespace：${prod?.namespace ?? "未配置"}。`,
-        evidence: ["query_service_context"],
-      });
-    }
-
-    if (names.has("query_alerts") && names.has("query_logs")) {
-      findings.push({
-        severity: "warning",
-        title: "发现告警和错误日志共振",
-        detail: "告警信号与 API 5xx 日志同时出现，说明不是单一监控噪声，需要继续核对服务容量和依赖延迟。",
-        evidence: ["query_alerts", "query_logs"],
-      });
-    }
-
-    if (names.has("query_cluster_status")) {
-      findings.push({
-        severity: "warning",
-        title: "EKS 集群存在待处理容量信号",
-        detail: "集群状态工具显示存在 pending pods，可能与服务容量、调度约束或节点资源不足有关。",
-        evidence: ["query_cluster_status"],
-      });
-    }
-
-    if (names.has("query_cost_anomalies")) {
-      findings.push({
-        severity: "info",
-        title: "成本异常需要结合容量变化判断",
-        detail: "费用异常工具显示 EC2 和 EKS 高于模拟基线，可能与节点组扩张或容量策略有关。",
-        evidence: ["query_cost_anomalies", "query_service_cost"],
-      });
-    }
-
-    if (names.has("query_incident_diagnosis")) {
-      findings.push({
-        severity: "warning",
-        title: "形成初步根因假设",
-        detail: "跨域诊断认为 checkout degradation 与 API 5xx、pending pods 和告警存在关联。",
-        evidence: ["query_incident_diagnosis"],
-      });
-    }
-
-    if (findings.length === 0) {
-      findings.push({
-        severity: "info",
-        title: "未发现明确异常链路",
-        detail: "当前工具结果没有形成强异常关联，建议继续扩大时间窗口或接入真实指标源。",
-        evidence: toolCalls.map((call) => call.name),
-      });
-    }
-
-    return findings;
+  private deriveFindings(toolCalls: ToolCall[], _serviceResolution?: ServiceResolution): AnalysisFinding[] {
+    return rcaFindings(deriveRca(toolCalls));
   }
 
-  private proposeSelfHealing(findings: AnalysisFinding[]): SelfHealingProposal[] {
-    const hasCapacitySignal = findings.some((finding) =>
-      ["EKS 集群存在待处理容量信号", "形成初步根因假设"].includes(finding.title),
-    );
-
-    if (!hasCapacitySignal) {
-      return [];
-    }
-
-    return [
-      {
-        title: "生成受控扩容变更计划",
-        summary: "基于 pending pods、API 5xx 和告警关联，建议创建扩容变更计划。该建议只生成计划，不自动执行。",
-        actionType: "scale_service",
-        target: "platform-prod/api",
-        parameters: { replicas: 6 },
-        rollbackPlan: "如果错误率和 pending pods 未改善，恢复原副本数并升级给服务 owner。",
-        requiresApproval: true,
-      },
-    ];
+  private proposeSelfHealing(_findings: AnalysisFinding[]): SelfHealingProposal[] {
+    return [];
   }
 }
 

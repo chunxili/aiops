@@ -11,3 +11,4 @@ build/
 *.egg-info/
 
 .navigation-data.json*
+.operations-runs.json*
