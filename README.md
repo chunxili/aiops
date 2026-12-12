@@ -897,4 +897,6 @@ AWS 查询默认经固定的 AWS CLI 命令执行。要切换到 MCP，在对应
 
 个人项目、历史、消息和追问上下文已保存到 PostgreSQL，刷新页面或重启服务后可以继续对话。通过 `DATABASE_URL`、`AGENT_DATABASE_SCHEMA` 配置连接；所有用户数据都按 owner 隔离，数据库同时启用 RLS。个人栏可切换 Alice / Bob 演示隔离，原导航保持不变。
 
+历史列表支持服务端游标分页（默认 20 个会话）、标题和历史提问搜索、按项目或未分组筛选，不返回消息正文。打开会话才读取最近 20 轮，点击「加载更早消息」按页补读，继续追问沿用最新上下文。执行 `npm run seed:history -- demo-alice` 可添加 55 个假会话和一个 80 轮长会话，用于验证分页、搜索、刷新恢复和用户隔离。详细参数见 [历史分页说明](docs/agent-module-chat.md#历史分页搜索和项目筛选)。
+
 本机已安装 PostgreSQL 时，可执行 `npm run db:local` 启动独立的本地演示实例，然后 `npm run build`、`npm run start:postgres`。如需迁移旧文件，先停止旧版服务，再执行 `npm run migrate:workspace -- .agent-workspace.json`；原文件保留，重复导入幂等，冲突则整批回滚。测试使用真实 PostgreSQL：先运行本地实例，或设置非超级用户的专用 `TEST_DATABASE_URL` 后执行 `npm test`。详细边界见 [PostgreSQL 持久化说明](docs/agent-module-chat.md#postgresql-运行与迁移)。

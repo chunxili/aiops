@@ -49,7 +49,7 @@ it("imports original messages projects contexts selection and tombstones without
   expect(await importWorkspaceFile(path)).toMatchObject({alreadyImported:false,projects:1,conversations:1,turns:1});
   expect(await importWorkspaceFile(path)).toEqual({alreadyImported:true});
   expect(readFileSync(path,"utf8")).toBe(before);
-  const view=await new WorkspaceStore().view("alice");expect(view.selectedId).toBe("imported");expect(view.chats[0].messages).toHaveLength(2);expect(view.chats[0].project).toBe("Render 排障");
+  const view=await new WorkspaceStore().view("alice");expect(view.selectedId).toBe("imported");expect((await new WorkspaceStore().get("alice","imported")).messages).toHaveLength(2);expect(view.chats[0].project).toBe("Render 排障");
   await expect(new WorkspaceStore().ensure("alice","removed","must not return")).rejects.toThrow("已删除");
   vi.stubEnv("MODEL_PROVIDER","mock");
   const chat=new PlatformChat(new ModuleStore()),result=await chat.chat({channel:"platform",message:"继续查日志",conversation_id:"imported",request_id:crypto.randomUUID()},{userId:"alice",username:"Alice",roles:[],groups:[],modulePermissions:["EKS","Log"]}) as {context:{workload:string;logMinutes:number};tool_calls:{name:string}[]};

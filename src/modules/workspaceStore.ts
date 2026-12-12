@@ -3,9 +3,10 @@ import type { PoolClient } from "pg";
 import type { ChatContext } from "./chatContext.js";
 import { ModuleError } from "./store.js";
 import { workspaceDatabase, workspaceTransaction } from "./workspaceDatabase.js";
+import { historyQuery, cursorScope, decodeCursor, encodeCursor, type HistoryQuery } from "./workspacePagination.js";
 
 export type SavedSession = { scope: string[]; message: string; context?: ChatContext; pending?: string };
-export type Turn = { id: string; input: string; question: string; status: "running" | "completed" | "interrupted" | "failed"; result: Record<string, any>; time: string };
+export type Turn = { id: string; input: string; question: string; status: "running" | "completed" | "interrupted" | "failed"; result: Record<string, any>; time: string; position?:string };
 export type Conversation = { id: string; owner: string; title: string; projectId?: string; alertId?: string; session: SavedSession; turns: Turn[]; updatedAt: string };
 export type Project = { id: string; owner: string; title: string };
 export class WorkspaceStore {
@@ -17,17 +18,17 @@ export class WorkspaceStore {
   private async recover(client: PoolClient, owner: string) {
     await client.query("UPDATE workspace_turns SET status='interrupted', result=result || jsonb_build_object('incomplete',true,'streaming',false,'answer',COALESCE(result->>'answer','') || $2) WHERE owner=$1 AND status='running' AND lease_until < now()", [owner, "\n执行租约已过期，此次分析未完成；可以继续追问。"]);
   }
-  private async load(client: PoolClient, owner: string, id: string, lock = false): Promise<Conversation> {
+  private async load(client: PoolClient, owner: string, id: string, lock = false, history?:{limit:number;before?:string}): Promise<Conversation> {
     const row = (await client.query("SELECT * FROM workspace_conversations WHERE owner=$1 AND id=$2" + (lock ? " FOR UPDATE" : ""), [owner,id])).rows[0];
     if (!row) throw new ModuleError("会话不存在或不属于当前用户",404);
-    const turns = (await client.query("SELECT * FROM workspace_turns WHERE owner=$1 AND conversation_id=$2 ORDER BY position", [owner,id])).rows;
+    const turns = history ? (await client.query("SELECT request_id,input,question,status,result,created_at,position FROM workspace_turns WHERE owner=$1 AND conversation_id=$2 AND ($3::bigint IS NULL OR position<$3) ORDER BY position DESC LIMIT $4", [owner,id,history.before??null,history.limit])).rows : [];
     return { id:row.id, owner:row.owner, title:row.title, projectId:row.project_id ?? undefined, alertId:row.alert_id ?? undefined, session:row.session,
-      updatedAt:new Date(row.updated_at).toISOString(), turns:turns.map(turn => ({ id:turn.request_id,input:turn.input,question:turn.question,status:turn.status,result:turn.result,time:new Date(turn.created_at).toISOString() })) };
+      updatedAt:new Date(row.updated_at).toISOString(), turns:turns.map(turn => ({ id:turn.request_id,input:turn.input,question:turn.question,status:turn.status,result:turn.result,time:new Date(turn.created_at).toISOString(),position:String(turn.position) })) };
   }
   private publicChat(chat: Conversation, projects: Project[]) {
     return { id:chat.id, platformId:chat.id,title:chat.title,projectId:chat.projectId,project:projects.find(project => project.id===chat.projectId)?.title,
       alertId:chat.alertId,context:chat.session.context,updatedAt:chat.updatedAt,
-      messages:chat.turns.flatMap(turn => [{role:"user",text:turn.question},{role:"assistant",platform:{...turn.result,streaming:false,incomplete:turn.status!=="completed" || turn.result.incomplete,...(turn.status==="running"?{answer:(turn.result.answer??"")+"\n分析仍在进行；刷新后可查看已保存进度。"}:{})} as Record<string,any>}]),
+      messages:chat.turns.flatMap(turn => [{id:turn.id+":user",position:turn.position,role:"user",text:turn.question},{id:turn.id+":assistant",position:turn.position,role:"assistant",platform:{...turn.result,streaming:false,incomplete:turn.status!=="completed" || turn.result.incomplete,...(turn.status==="running"?{answer:(turn.result.answer??"")+"\n分析仍在进行；刷新后可查看已保存进度。"}:{})} as Record<string,any>}]),
       running:chat.turns.some(turn => turn.status==="running") };
   }
   async ensure(owner: string,id: string,title: string) {
@@ -45,18 +46,19 @@ export class WorkspaceStore {
       await client.query("INSERT INTO workspace_conversations(owner,id,title,project_id,alert_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner,id) DO NOTHING",[owner,input.id,input.title,input.projectId,input.alertId]);
     });
   }
-  async session(owner: string,id: string) {
-    return this.tx(owner,async client => { await this.recover(client,owner); const chat=await this.load(client,owner,id); return {...chat.session,replay:new Map(chat.turns.filter(turn=>turn.status==="completed").map(turn=>[turn.id,{input:turn.input,result:turn.result}]))}; });
+  async session(owner: string,id: string,requestId?:string) {
+    return this.tx(owner,async client => { await this.recover(client,owner); const chat=await this.load(client,owner,id); const turns=requestId?(await client.query("SELECT request_id,input,result FROM workspace_turns WHERE owner=$1 AND conversation_id=$2 AND request_id=$3 AND status='completed'",[owner,id,requestId])).rows:[]; return {...chat.session,replay:new Map(turns.map(turn=>[turn.request_id,{input:turn.input,result:turn.result}]))}; });
   }
   async start(owner: string,id: string,requestId: string,input: string,question: string) {
     return this.tx(owner,async client => {
       const chat=await this.load(client,owner,id,true); await this.recover(client,owner);
-      const previous=chat.turns.find(turn=>turn.id===requestId);
+      const previous=(await client.query("SELECT input FROM workspace_turns WHERE owner=$1 AND conversation_id=$2 AND request_id=$3",[owner,id,requestId])).rows[0];
       if(previous) throw new ModuleError(previous.input===input?"此请求已存在，请重放已完成结果或使用新请求编号":"请求编号已用于不同问题",409);
       if((await client.query("SELECT 1 FROM workspace_turns WHERE owner=$1 AND conversation_id=$2 AND status='running'",[owner,id])).rowCount) throw new ModuleError("当前会话正在处理，请稍后重试",409);
-      if(chat.turns.length>=1000) throw new ModuleError("当前会话已达演示存储上限，请新建会话",409);
+      const count=Number((await client.query("SELECT count(*) FROM workspace_turns WHERE owner=$1 AND conversation_id=$2",[owner,id])).rows[0].count);
+      if(count>=1000) throw new ModuleError("当前会话已达演示存储上限，请新建会话",409);
       await client.query("INSERT INTO workspace_turns(owner,conversation_id,request_id,input,question,status,result,worker_id,lease_until) VALUES($1,$2,$3,$4,$5,'running',$6,$7,now()+interval '30 seconds')",[owner,id,requestId,input,question,{answer:"",tool_calls:[],trace:[],streaming:true},this.worker]);
-      await client.query("UPDATE workspace_conversations SET title=CASE WHEN title='新对话' AND $3 THEN $4 ELSE title END,updated_at=now() WHERE owner=$1 AND id=$2",[owner,id,chat.turns.length===0,question.slice(0,100)]);
+      await client.query("UPDATE workspace_conversations SET title=CASE WHEN title='新对话' AND $3 THEN $4 ELSE title END,updated_at=now() WHERE owner=$1 AND id=$2",[owner,id,count===0,question.slice(0,100)]);
       return chat.session;
     });
   }
@@ -80,18 +82,28 @@ export class WorkspaceStore {
   async interrupt(owner:string,id:string,requestId:string,result:Record<string,any>) {
     return this.tx(owner,async client=>{ await client.query("UPDATE workspace_turns SET status='interrupted',result=$5,lease_until=NULL WHERE owner=$1 AND conversation_id=$2 AND request_id=$3 AND worker_id=$4 AND status='running'",[owner,id,requestId,this.worker,{...result,incomplete:true,streaming:false,answer:(result.answer??"")+"\n分析未完成；未确认的变更不会执行，可以继续追问。"}]); });
   }
-  async view(owner:string) {
+  async view(owner:string,query:HistoryQuery=historyQuery.parse({})) {
     return this.tx(owner,async client=>{
       await this.recover(client,owner);
       const projects=(await client.query("SELECT * FROM workspace_projects WHERE owner=$1 ORDER BY title",[owner])).rows as Project[];
-      const ids=(await client.query("SELECT id FROM workspace_conversations WHERE owner=$1 ORDER BY updated_at DESC",[owner])).rows;
-      const chats=[]; for(const row of ids) chats.push(this.publicChat(await this.load(client,owner,row.id),projects));
+      if(query.project_id && !projects.some(project=>project.id===query.project_id)) throw new ModuleError("项目不存在或不属于当前用户",404);
+      const scope=cursorScope(owner,query),cursor=decodeCursor(query.cursor,scope),pattern="%"+query.q.replace(/[\\%_]/g,"\\$&")+"%";
+      const filter="c.owner=$1 AND ($2='' OR c.title ILIKE $3 OR EXISTS(SELECT 1 FROM workspace_turns t WHERE t.owner=c.owner AND t.conversation_id=c.id AND t.question ILIKE $3)) AND ($4::text IS NULL OR c.project_id=$4) AND (NOT $5::boolean OR c.project_id IS NULL) AND ($6::text IS NULL OR c.alert_id=$6)";
+      const params=[owner,query.q,pattern,query.project_id??null,query.unassigned==="true",query.alert_id??null];
+      const total=Number((await client.query("SELECT count(*) FROM workspace_conversations c WHERE "+filter,params)).rows[0].count);
+      const rows=(await client.query(`SELECT c.id,c.title,c.project_id,c.alert_id,c.updated_at,to_char(c.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_time,
+        (SELECT count(*) FROM workspace_turns t WHERE t.owner=c.owner AND t.conversation_id=c.id) AS turn_count,
+        CASE WHEN $2<>'' THEN (SELECT left(t.question,160) FROM workspace_turns t WHERE t.owner=c.owner AND t.conversation_id=c.id AND t.question ILIKE $3 ORDER BY t.position DESC LIMIT 1) END AS matched_question,
+        EXISTS(SELECT 1 FROM workspace_turns t WHERE t.owner=c.owner AND t.conversation_id=c.id AND t.status='running') AS running
+        FROM workspace_conversations c WHERE ${filter} AND ($7::timestamptz IS NULL OR (c.updated_at,c.id)<($7::timestamptz,$8::text)) ORDER BY c.updated_at DESC,c.id DESC LIMIT $9`,[...params,cursor?.time??null,cursor?.id??null,query.limit+1])).rows;
+      const hasMore=rows.length>query.limit,page=rows.slice(0,query.limit),last=page.at(-1);
+      const chats=page.map(row=>({id:row.id,platformId:row.id,title:row.title,projectId:row.project_id??undefined,project:projects.find(project=>project.id===row.project_id)?.title,alertId:row.alert_id??undefined,updatedAt:new Date(row.updated_at).toISOString(),turnCount:Number(row.turn_count),running:row.running,matchedQuestion:row.matched_question??undefined}));
       const selected=(await client.query("SELECT selected_id FROM workspace_preferences WHERE owner=$1",[owner])).rows[0];
-      return {projects,chats,selectedId:selected?.selected_id??undefined};
+      return {projects,chats,selectedId:selected?.selected_id??undefined,page:{limit:query.limit,total,hasMore,nextCursor:hasMore&&last?encodeCursor(last.cursor_time,last.id,scope):undefined}};
     });
   }
-  async get(owner:string,id:string) {
-    return this.tx(owner,async client=>{ await this.recover(client,owner); const chat=await this.load(client,owner,id); const projects=(await client.query("SELECT * FROM workspace_projects WHERE owner=$1",[owner])).rows as Project[]; return this.publicChat(chat,projects); });
+  async get(owner:string,id:string,query:{limit:number;before?:string}={limit:20}) {
+    return this.tx(owner,async client=>{ await this.recover(client,owner); const chat=await this.load(client,owner,id,false,{...query,limit:query.limit+1}); const hasMore=chat.turns.length>query.limit;chat.turns=chat.turns.slice(0,query.limit).reverse(); const before=(chat.turns[0] as Turn&{position?:string})?.position; const projects=(await client.query("SELECT * FROM workspace_projects WHERE owner=$1",[owner])).rows as Project[]; const running=Boolean((await client.query("SELECT 1 FROM workspace_turns WHERE owner=$1 AND conversation_id=$2 AND status='running'",[owner,id])).rowCount); return {...this.publicChat(chat,projects),running,messagesPage:{limit:query.limit,hasMore,before:hasMore?before:undefined}}; });
   }
   async project(owner:string,title:string) {
     return this.tx(owner,async client=>(await client.query("INSERT INTO workspace_projects(owner,id,title) VALUES($1,$2,$3) ON CONFLICT(owner,title) DO UPDATE SET title=EXCLUDED.title RETURNING *",[owner,randomUUID(),title])).rows[0] as Project);

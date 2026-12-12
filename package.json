@@ -10,6 +10,7 @@
     "db:local": "node scripts/local-postgres.mjs",
     "start:postgres": "node --env-file=.env.postgres.local dist/server.js",
     "migrate:workspace": "node dist/scripts/importWorkspace.js",
+    "seed:history": "node dist/scripts/seedHistory.js",
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
     "start:aws-mcp": "node dist/integrations/aws/mcpServer.js"

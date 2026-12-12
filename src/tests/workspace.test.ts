@@ -23,11 +23,11 @@ it("restores user history, projects, selection and log context after a backend r
   const first = await request("/api/agent/chat", "POST", turn("prd render-worker 状态，最近30分钟")); expect(first.status).toBe(200);
   restart();
   const view = await (await request(root)).json();
-  expect(view.projects[0].title).toBe("Render 排障"); expect(view.selectedId).toBe("persistent-chat"); expect(view.chats[0].messages).toHaveLength(2);
+  expect(view.projects[0].title).toBe("Render 排障"); expect(view.selectedId).toBe("persistent-chat"); expect(view.chats[0].messages).toBeUndefined(); expect((await (await request(root+"/conversations/persistent-chat")).json()).messages).toHaveLength(2);
   expect(view.chats[0].title).toContain("render-worker"); expect(view.chats[0].projectId).toBe(project.id);
   const logs = await (await request("/api/agent/chat", "POST", turn("继续查日志"))).json();
   expect(logs.context.workload).toBe("render-worker"); expect(logs.context.logMinutes).toBe(30); expect(logs.tool_calls[0].name).toBe("query_logs");
-  expect((await (await request(root)).json()).chats[0].messages).toHaveLength(4);
+  expect((await (await request(root+"/conversations/persistent-chat")).json()).messages).toHaveLength(4);
 }));
 it("restores cost filters and computes the previous-month comparison after restart", () => fixture(async (request, restart) => {
   await request("/api/agent/chat", "POST", turn("prd EC2 本月费用")); restart();
@@ -64,7 +64,7 @@ it("persists rename, project reassignment and deletion without resurrecting remo
 it("replays a completed request across restart without duplicate history or changes", () => fixture(async (request, restart) => {
   const body = turn("stg WAF 封禁 198.51.100.181"), first = await (await request("/api/agent/chat", "POST", body)).json(); restart();
   const replay = await (await request("/api/agent/chat", "POST", body)).json(); expect(replay.change.id).toBe(first.change.id);
-  expect((await (await request(root)).json()).chats[0].messages).toHaveLength(2);
+  expect((await (await request(root+"/conversations/persistent-chat")).json()).messages).toHaveLength(2);
   expect((await request("/api/agent/chat", "POST", { ...body, message: "stg 证书" })).status).toBe(409);
 }));
 it("recovers expired executions without interrupting a live worker, keeping partial evidence", async () => {
@@ -82,9 +82,9 @@ it("rolls back failed PostgreSQL transactions without partial changes", async ()
 });
 it("rechecks current module permissions when loading historical evidence", () => fixture(async request => {
   await request("/api/agent/chat", "POST", turn("prd EC2 费用"));
-  const restricted = await (await request(root, "GET", undefined, "alice", { "x-module-permissions": "EKS" })).json();
-  expect(restricted.chats[0].messages[1].platform.answer).toContain("已隐藏");
-  expect(restricted.chats[0].messages[1].platform.tool_calls).toEqual([]);
+  const restricted = await (await request(root+"/conversations/persistent-chat", "GET", undefined, "alice", { "x-module-permissions": "EKS" })).json();
+  expect(restricted.messages[1].platform.answer).toContain("已隐藏");
+  expect(restricted.messages[1].platform.tool_calls).toEqual([]);
   const patch = await request(root + "/conversations/persistent-chat", "PATCH", { title: "renamed" }, "alice", { "x-module-permissions": "EKS" }); expect(patch.status).toBe(204);
   expect((await request(root + "/conversations/persistent-chat", "PATCH", { messages: [{ role: "assistant", answer: "forged" }] })).status).toBe(422);
 }));

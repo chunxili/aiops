@@ -3,6 +3,7 @@ import { z } from "zod";
 import { extractIdentity, type UserIdentity } from "../auth/identity.js";
 import { ModuleError, type ModuleStore } from "./store.js";
 import type { PlatformChat } from "./chat.js";
+import { historyQuery, messageQuery } from "./workspacePagination.js";
 
 export function registerWorkspace(app: express.Express, chat: PlatformChat, modules: ModuleStore) {
   const api = express.Router(), store = chat.workspace;
@@ -12,8 +13,8 @@ export function registerWorkspace(app: express.Express, chat: PlatformChat, modu
     if (req.method !== "GET" && req.header("sec-fetch-site") && !["same-origin", "none"].includes(req.header("sec-fetch-site")!)) { res.sendStatus(403); return; }
     res.locals.user = extractIdentity(req, process.env.AIOPS_TRUST_KEYCLOAK_PROXY === "true"); res.set("Cache-Control", "no-store"); next();
   });
-  function visible(value: Awaited<ReturnType<typeof store.view>>, user: UserIdentity) {
-    for (const conversation of value.chats) for (const message of conversation.messages) if ("platform" in message && message.platform) {
+  function visible(value: Awaited<ReturnType<typeof store.get>>, user: UserIdentity) {
+    for (const message of value.messages) if ("platform" in message && message.platform) {
       const data = message.platform;
       if (data.tool_calls?.some((call: {name: string;result:{category:string}}) => !user.modulePermissions.includes(call.result.category) || (call.name === "query_logs" && !user.modulePermissions.includes("EKS")))) message.platform = { answer: "当前模块权限不足，历史分析证据已隐藏。", tool_calls: [] };
       else if (data.change) {
@@ -23,7 +24,7 @@ export function registerWorkspace(app: express.Express, chat: PlatformChat, modu
     }
     return value;
   }
-  api.get("/", route(async (_req, res) => { const user: UserIdentity = res.locals.user; res.json({ ...visible(await store.view(user.userId), user), storage: "postgresql", user: { id: user.userId, name: user.username }, demo: process.env.NAVIGATION_DEMO === "true" && process.env.NODE_ENV !== "production" && process.env.AIOPS_TRUST_KEYCLOAK_PROXY !== "true" }); }));
+  api.get("/", route(async (req, res) => { const user: UserIdentity = res.locals.user; res.json({ ...await store.view(user.userId,historyQuery.parse(req.query)), storage: "postgresql", user: { id: user.userId, name: user.username }, demo: process.env.NAVIGATION_DEMO === "true" && process.env.NODE_ENV !== "production" && process.env.AIOPS_TRUST_KEYCLOAK_PROXY !== "true" }); }));
   api.post("/projects", route(async (req, res) => { const body = z.object({ title: text }).strict().parse(req.body); res.status(201).json(await store.project(res.locals.user.userId, body.title)); }));
   api.patch("/projects/:id", route(async (req, res) => { await store.changeProject(res.locals.user.userId, req.params.id, z.object({ title: text }).strict().parse(req.body).title); res.sendStatus(204); }));
   api.delete("/projects/:id", route(async (req, res) => { await store.changeProject(res.locals.user.userId, req.params.id); res.sendStatus(204); }));
@@ -31,7 +32,7 @@ export function registerWorkspace(app: express.Express, chat: PlatformChat, modu
     const input = z.object({ id: identifier, title: text, projectId: identifier.optional(), alertId: identifier.optional() }).strict().parse(req.body), owner = res.locals.user.userId;
     await store.create(owner, input); res.status(201).json({ id: input.id });
   }));
-  api.get("/conversations/:id", route(async (req, res) => { const user: UserIdentity = res.locals.user; const view = visible(await store.view(user.userId), user); const item = view.chats.find(item => item.id === req.params.id); if (!item) throw new ModuleError("会话不存在或不属于当前用户", 404); res.json(item); }));
+  api.get("/conversations/:id", route(async (req, res) => { const user: UserIdentity = res.locals.user; res.json(visible(await store.get(user.userId,req.params.id,messageQuery.parse(req.query)),user)); }));
   api.patch("/conversations/:id", route(async (req, res) => {
     const input = z.object({ title: text.optional(), projectId: identifier.nullable().optional() }).strict().parse(req.body);
     await store.patch(res.locals.user.userId, req.params.id, input); res.sendStatus(204);

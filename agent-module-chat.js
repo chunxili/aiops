@@ -105,7 +105,7 @@
     if (busy) { abort?.abort(); return; }
     const question = $('input').value.trim(); if (!question) return;
     if (!current) current = { title: question.slice(0, 28), messages: [] };
-    if (!db.chats.includes(current)) { current.title = question.slice(0, 28); db.chats.unshift(current); }
+    if (!db.chats.some(chat => chat === current || (chat.id && chat.id === current.id))) { current.title = question.slice(0, 28); db.chats.unshift(current); }
     const chat = current;
     if (window.AgentWorkspace) {
       if (!window.AgentWorkspace.loaded) return;

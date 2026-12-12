@@ -71,11 +71,11 @@ flowchart LR
 
 | 接口 | 用途 |
 | --- | --- |
-| GET `/api/agent/workspace` | 当前用户的项目、会话、消息及选择状态 |
+| GET `/api/agent/workspace` | 当前用户项目、分页会话摘要及选择状态，不返回消息 |
 | POST `/api/agent/workspace/projects` | 创建项目 |
 | PATCH / DELETE `/api/agent/workspace/projects/:id` | 重命名 / 移除分组，对话保留 |
 | POST `/api/agent/workspace/conversations` | 新建本人会话，可关联本人项目 |
-| GET / PATCH / DELETE `/api/agent/workspace/conversations/:id` | 读取、改名、移动分组或删除本人会话 |
+| GET / PATCH / DELETE `/api/agent/workspace/conversations/:id` | 按页读取消息、改名、移动分组或删除本人会话 |
 | POST `/api/agent/workspace/selection` | 保存当前选中的会话 |
 
 浏览器不再将完整工作空间写入 localStorage，也不自动导入此前无法确定归属的共享浏览器历史；旧浏览器数据保留原样。新版本产生的对话从后端恢复，刷新或重启后可以继续追问。原始 legacy `/api/agent/conversations` 接口保留兼容，当前界面使用上表中的持久化接口。
@@ -85,6 +85,35 @@ flowchart LR
 流式过程周期性保存部分文字、证据和轨迹。running 记录使用 30 秒数据库租约，每 10 秒心跳续期，工具进度也会续期；过期后标为 interrupted，已保存部分结果可见，不会自动执行或假装分析完成。第二个实例启动不会中断其他活跃实例；进程强制退出后，最多等原租约到期再继续同一会话。完成结果与最新上下文在同一个事务提交，旧 worker 或过期租约不能覆盖新结果。每会话演示上限为 1000 轮，达到上限应新建会话，不会静默删除旧历史。
 
 开启 `NAVIGATION_DEMO=true` 且非 production、非受信网关模式时，个人栏提供 local-user / demo-alice / demo-bob 模拟切换。演示 Cookie 为 HttpOnly、SameSite=Strict，仅用于本地验证隔离，不能作为生产认证。真实 Keycloak 接入沿用 `AIOPS_TRUST_KEYCLOAK_PROXY=true`；网关须校验登录并覆盖身份头，阻止用户绕过网关直连。
+
+### 历史分页、搜索和项目筛选
+
+历史列表由服务端查询，不再先下载全部会话和消息再在浏览器过滤：
+
+| 参数 | 列表 GET `/api/agent/workspace` |
+| --- | --- |
+| `limit` | 每页会话数，默认 20，范围 1–50 |
+| `q` | 最多 100 字，按标题或历史用户提问进行不区分大小写的子串搜索；不搜索助手回答和工具证据 |
+| `project_id` | 指定本人的项目，可与搜索组合使用 |
+| `unassigned=true` | 仅未分组会话，不能与 `project_id` 同时传入 |
+| `cursor` | 上页 `page.nextCursor`，绑定用户和当前筛选条件；更换搜索或项目必须从第一页开始 |
+
+响应 `page` 包含 `limit`、`total`、`hasMore` 和可选 `nextCursor`。列表仅返回标题、项目、轮数、更新时间等摘要；搜索命中时提供最多 160 字的匹配提问。会话按更新时间和 ID 降序使用游标分页，保留数据库时间精度。并发新增或更新不提供整批快照，需要刷新列表查看移到游标之前的会话。
+
+打开会话才请求 `GET /api/agent/workspace/conversations/:id?limit=20`，默认最近 20 轮（最多 40 条用户/助手消息），`limit` 最大 50 轮。响应 `messagesPage.hasMore` 为真时，点击「加载更早消息」，将 `messagesPage.before` 原样作为下一次的 `before` 参数。消息按时间顺序呈现，使用稳定 ID 去重；加载旧页不回退当前追问上下文。聊天执行只读取当前结构化上下文和指定请求的幂等回放，不扫描所有历史轮次。
+
+搜索输入防抖并取消旧查询；项目下拉框或项目名称可筛选历史。「加载更多会话」追加下一页，选中的会话即使不在第一页也可独立恢复。导航栏、用户隔离、权限校验和 PostgreSQL 持久化保持原有行为。
+
+本地演示假数据：
+
+```powershell
+npm run db:local
+npm run seed:history -- demo-alice
+npm run build
+npm run start:postgres
+```
+
+切换到 demo-alice 可看到 55 个新增假会话和两个演示项目，其中「分页演示 · 80 轮 Render 排障」支持旧消息翻页；搜索「分页定位标记-05」可命中不在最近消息页的提问。脚本幂等，不覆盖已有会话，不改变选中状态，仅允许非生产 mock 演示环境和指定演示用户。切换 demo-bob 可验证用户隔离。种子数据不代表真实 AWS 查询或模型分析。
 
 ### PostgreSQL 运行与迁移
 
@@ -109,4 +138,4 @@ npm run start:postgres
 
 `npm test` 使用真实 PostgreSQL，每个测试文件创建独立随机 schema，结束后清理；不会清空应用 schema。可设置专用 `TEST_DATABASE_URL`，否则读取本地演示连接；不自动使用可能指向生产的 `DATABASE_URL`。测试角色必须是非超级用户，以实际验证 RLS，不使用 pg-mem 或内存替身。
 
-本次仅迁移 Agent Chat 工作空间。告警、通知、模拟云资源等模块的原存储不变；整个平台生产多实例仍需分别评估。生产还应配置数据库 TLS、备份、保留策略和大历史分页；账号级授权、独立审批人和真实 AWS provider 仍由宿主平台接入。
+本次仅迁移 Agent Chat 工作空间。告警、通知、模拟云资源等模块的原存储不变；整个平台生产多实例仍需分别评估。生产还应配置数据库 TLS、备份、保留策略，并按实际数据量评估全文检索索引；账号级授权、独立审批人和真实 AWS provider 仍由宿主平台接入。

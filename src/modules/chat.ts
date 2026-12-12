@@ -73,7 +73,7 @@ export class PlatformChat {
     this.active.add(key);
     try {
     await this.workspace.ensure(identity.userId, input.conversation_id, input.message);
-    const session: Session = await this.workspace.session(identity.userId, input.conversation_id);
+    const session: Session = await this.workspace.session(identity.userId, input.conversation_id, input.request_id);
     const encoded = JSON.stringify(input), previous = session.replay.get(input.request_id);
     if (previous) {
       if (previous.input !== encoded) throw new ModuleError("请求编号已用于其他问题", 409);

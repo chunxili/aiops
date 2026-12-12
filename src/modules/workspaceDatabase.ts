@@ -47,6 +47,10 @@ async function initialize(pool: Pool, schema: string) {
       }
       await client.query("INSERT INTO workspace_migrations(version) VALUES(1)");
     }
+    if (!(await client.query("SELECT 1 FROM workspace_migrations WHERE version=2")).rowCount) {
+      await client.query("CREATE INDEX workspace_conversations_cursor ON workspace_conversations(owner,updated_at DESC,id DESC); CREATE INDEX workspace_conversations_project_cursor ON workspace_conversations(owner,project_id,updated_at DESC,id DESC); CREATE INDEX workspace_conversations_alert ON workspace_conversations(owner,alert_id)");
+      await client.query("INSERT INTO workspace_migrations(version) VALUES(2)");
+    }
     await client.query("COMMIT");
   } catch (error) { await client.query("ROLLBACK"); throw error; }
   finally { client.release(); }
