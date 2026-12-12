@@ -2,7 +2,7 @@ import express from "express";
 import { resolve } from "node:path";
 import { z } from "zod";
 import { extractIdentity, type UserIdentity } from "../auth/identity.js";
-import { OperationsService } from "./service.js";
+import { InvestigationConflict, OperationsService } from "./service.js";
 import { alertDetail, alertScenarios } from "./alertContext.js";
 import { NotificationConflict, recipientRuleSchema, ReportNotifications, retryPolicySchema } from "./reportNotifications.js";
 import { NotificationRetryScheduler } from "./notificationRetryScheduler.js";
@@ -14,7 +14,9 @@ export function registerAlertCenter(app: express.Express, service: OperationsSer
     return { status: record.status, recordId: record.id, reason: record.reason, updatedAt: record.time };
   });
   app.locals.notificationRetryScheduler = new NotificationRetryScheduler(service, notifications);
-  const detail = (run: Parameters<typeof alertDetail>[0]) => ({ ...alertDetail(run), retryProgress: notifications.progress(run.owner, run.id) });
+  const detail = (run: Parameters<typeof alertDetail>[0]) => ({ ...alertDetail(run), retryProgress: {
+    ...notifications.progress(run.owner, run.id), ...(run.alertState?.status === "resolved" ? { state: "cancelled", due: false, nextAt: null } : {}),
+  }, investigations: service.investigations(run.owner, run.id).map(item => ({ id: item.id, startedAt: item.startedAt, status: item.status })) });
   app.get("/alert-center", (_req, res) => res.sendFile(resolve("public/alerts/index.html")));
   app.use("/alert-center/assets", express.static(resolve("public/alerts"), { index: false, dotfiles: "deny" }));
   const router = express.Router();
@@ -39,7 +41,7 @@ export function registerAlertCenter(app: express.Express, service: OperationsSer
     initializing.set(user.userId, pending);
     try { await pending; } finally { initializing.delete(user.userId); }
   }
-  router.get("/", (_req, res) => res.json({ mode: "mock", alerts: service.list(res.locals.user.userId).filter(run => run.source === "alert").map(detail) }));
+  router.get("/", (_req, res) => res.json({ mode: "mock", alerts: service.latestAlerts(res.locals.user.userId).map(detail) }));
   router.post("/demo", async (_req, res, next) => {
     try { await seed(res.locals.user); res.status(201).json({ mode: "mock" }); } catch (error) { next(error); }
   });
@@ -92,8 +94,21 @@ export function registerAlertCenter(app: express.Express, service: OperationsSer
     try {
       const original = service.get(res.locals.user.userId, req.params.id);
       if (!original || original.source !== "alert") { res.sendStatus(404); return; }
-      const run = await service.execute(res.locals.user, original.scenario, "alert", original.account, "重新调查模拟告警");
-      res.status(201).json(detail(run));
+      if (original.alertState?.status === "resolved") throw new InvestigationConflict("已恢复告警请先重新打开，再发起调查");
+      const input = z.object({ key: z.string().trim().min(1).max(100).optional() }).strict().parse(req.body);
+      const run = await service.execute(res.locals.user, original.scenario, "alert", original.account, "重新调查模拟告警", { incidentId: original.incidentId ?? original.id, executionKey: input.key });
+      res.status(run.status === "running" ? 202 : 201).json(detail(run));
+    } catch (error) {
+      if (error instanceof InvestigationConflict) { res.status(409).json({ detail: error.message }); return; } next(error);
+    }
+  });
+  router.put("/:id/state", (req, res, next) => {
+    try {
+      const input = z.object({ status: z.enum(["firing", "acknowledged", "resolved"]), reason: z.string().trim().min(1).max(1000) }).strict().parse(req.body);
+      const run = service.setAlertState(res.locals.user.userId, req.params.id, input.status, input.reason, res.locals.user.userId);
+      if (!run) { res.sendStatus(404); return; }
+      app.locals.notificationRetryScheduler.tick();
+      res.json(detail(run));
     } catch (error) { next(error); }
   });
   router.post("/:id/notifications", (req, res, next) => {

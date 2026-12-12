@@ -12,6 +12,8 @@ import type { ChatResponse, ToolResult } from "../schemas/agent.js";
 export type Scenario = "capacity" | "healthy" | "missing" | "tool_failure" | "oom" | "crashloop" | "release_change";
 export type RunEvent = { time: string; step: string; status: string; durationMs?: number; detail: string };
 export type Run = {
+  incidentId?: string; executionKey?: string;
+  alertState?: { status: "firing" | "acknowledged" | "resolved"; history: { status: string; actor: string; reason: string; time: string }[] };
   id: string; owner: string; source: "chat" | "alert"; scenario: Scenario; account: string;
   status: "running" | "completed" | "failed" | "interrupted"; startedAt: string; finishedAt?: string;
   durationMs?: number; events: RunEvent[]; result?: ChatResponse; error?: string;
@@ -19,6 +21,7 @@ export type Run = {
   followUps?: { id: string; question: string; answer: string; time: string }[];
   notification?: { status: "simulated" | "skipped" | "failed" | "manual_required"; recordId?: string; reason: string; updatedAt: string };
 };
+export class InvestigationConflict extends Error {}
 
 class TracedRegistry extends ToolRegistry {
   constructor(definitions: ToolDefinition[], permissions: string[], private readonly record: (event: RunEvent) => void) {
@@ -98,7 +101,7 @@ export class OperationsService {
     for (const run of this.runs) this.notifyCompleted(run);
   }
   private notifyCompleted(run: Run) {
-    if (!this.alertCompleted || run.source !== "alert" || run.status !== "completed" || !run.result?.rca_report ||
+    if (!this.alertCompleted || run.source !== "alert" || run.alertState?.status === "resolved" || run.status !== "completed" || !run.result?.rca_report ||
       (run.notification && run.notification.status !== "failed")) return;
     try { run.notification = this.alertCompleted(run); }
     catch { run.notification = { status: "failed", reason: "模拟通知记录保存失败，可重试；RCA 报告已保留", updatedAt: new Date().toISOString() }; }
@@ -106,10 +109,31 @@ export class OperationsService {
   }
   list(owner: string) { return this.runs.filter(run => run.owner === owner); }
   get(owner: string, id: string) { return this.list(owner).find(run => run.id === id); }
+  latestAlerts(owner: string) {
+    const incidents = new Map<string, Run>();
+    for (const run of this.list(owner).filter(item => item.source === "alert")) {
+      const key = run.incidentId ?? run.id; if (!incidents.has(key)) incidents.set(key, run);
+    }
+    return [...incidents.values()];
+  }
+  investigations(owner: string, id: string) {
+    const run = this.get(owner, id); if (!run || run.source !== "alert") return [];
+    return this.list(owner).filter(item => item.source === "alert" && (item.incidentId ?? item.id) === (run.incidentId ?? run.id));
+  }
+  setAlertState(owner: string, id: string, status: "firing" | "acknowledged" | "resolved", reason: string, actor: string) {
+    const runs = this.investigations(owner, id); if (!runs.length) return undefined;
+    if ((runs[0].alertState?.status ?? "firing") === status) return runs[0];
+    const state = { status, history: [...(runs[0].alertState?.history ?? []), { status, actor, reason, time: new Date().toISOString() }] };
+    const previous = runs.map(run => run.alertState);
+    for (const run of runs) run.alertState = state;
+    try { this.save(); } catch (error) { runs.forEach((run, index) => { run.alertState = previous[index]; }); throw error; }
+    return runs[0];
+  }
   updateNotification(owner: string, id: string, notification: NonNullable<Run["notification"]>) {
     const run = this.get(owner, id); if (!run) return;
     if (JSON.stringify(run.notification) === JSON.stringify(notification)) return;
-    run.notification = notification; this.save();
+    const previous = run.notification; run.notification = notification;
+    try { this.save(); } catch (error) { run.notification = previous; throw error; }
   }
   async followUp(user: UserIdentity, id: string, question: string) {
     const run = this.get(user.userId, id);
@@ -134,11 +158,20 @@ export class OperationsService {
     if (!run) return undefined;
     run.feedback = value; this.save(); return run;
   }
-  async execute(user: UserIdentity, scenario: Scenario, source: "chat" | "alert", account: string, message: string) {
+  async execute(user: UserIdentity, scenario: Scenario, source: "chat" | "alert", account: string, message: string, options?: { incidentId: string; executionKey?: string }) {
+    if (options?.executionKey) {
+      const existing = this.list(user.userId).find(run => run.executionKey === options.executionKey);
+      if (existing) {
+        if (existing.incidentId !== options.incidentId) throw new InvestigationConflict("请求标识已用于另一个告警");
+        return existing;
+      }
+    }
     const start = performance.now();
     const run: Run = {
       id: randomUUID(), owner: user.userId, source, scenario, account, status: "running",
       startedAt: new Date().toISOString(), events: [], tokens: null, cost: null, mode: "mock",
+      incidentId: options?.incidentId, executionKey: options?.executionKey,
+      alertState: options ? this.get(user.userId, options.incidentId)?.alertState : undefined,
     };
     this.runs.unshift(run); this.save();
     const record = (event: RunEvent) => { run.events.push(event); this.save(); };

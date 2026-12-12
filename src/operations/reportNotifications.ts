@@ -21,16 +21,17 @@ export type SendRecord = {
   id: string; owner: string; alertId: string; key: string; account: string; severity: string;
   time: string; mode: "mock"; status: "simulated" | "skipped" | "failed"; reason: string;
   recipients: string[]; matchedRuleIds: string[]; subject: string; body: string;
-  trigger?: "automatic" | "manual" | "retry" | "auto_retry";
+  trigger?: "automatic" | "manual" | "retry" | "auto_retry" | "cancelled";
   parentId?: string; attempt?: number; duplicateOf?: string; previewHash?: string;
   requiresManual?: boolean;
+  cancelled?: boolean;
 };
 export class NotificationConflict extends Error {}
 
 // This sink only writes local records. It has no SMTP or external HTTP transport.
 export class ReportNotifications {
   private readonly path: string;
-  private readonly data: { rules: RecipientRule[]; records: SendRecord[]; simulation?: Record<string, "success" | "fail_once" | "always_fail">; retryPolicies?: Record<string, RetryPolicy> };
+  private data: { rules: RecipientRule[]; records: SendRecord[]; simulation?: Record<string, "success" | "fail_once" | "always_fail">; retryPolicies?: Record<string, RetryPolicy> };
   constructor(path: string) {
     this.path = resolve(path);
     this.data = existsSync(this.path) ? JSON.parse(readFileSync(this.path, "utf8")) : { rules: [], records: [] };
@@ -39,18 +40,27 @@ export class ReportNotifications {
     writeFileSync(this.path + ".tmp", JSON.stringify(this.data), { mode: 0o600 });
     renameSync(this.path + ".tmp", this.path);
   }
+  private mutate<T>(change: () => T): T {
+    const previous = structuredClone(this.data);
+    try { const result = change(); this.save(); return result; }
+    catch (error) { this.data = previous; throw error; }
+  }
+  private setOwner<T>(table: Record<string, T>, owner: string, value: T) {
+    Object.defineProperty(table, owner, { value, enumerable: true, configurable: true, writable: true });
+  }
   rules(owner: string) { return this.data.rules.filter(rule => rule.owner === owner); }
   records(owner: string) { return this.data.records.filter(record => record.owner === owner); }
   allRecords() { return this.data.records; }
-  retryPolicy(owner: string): RetryPolicy { return this.data.retryPolicies?.[owner] ?? { enabled: true, intervalSeconds: 30, maxRetries: 3 }; }
+  retryPolicy(owner: string): RetryPolicy { return this.data.retryPolicies && Object.hasOwn(this.data.retryPolicies, owner) ? this.data.retryPolicies[owner] : { enabled: true, intervalSeconds: 30, maxRetries: 3 }; }
   setRetryPolicy(owner: string, value: RetryPolicy) {
-    const policy = retryPolicySchema.parse(value); (this.data.retryPolicies ??= {})[owner] = policy; this.save(); return policy;
+    const policy = retryPolicySchema.parse(value);
+    return this.mutate(() => { this.setOwner(this.data.retryPolicies ??= {}, owner, policy); return policy; });
   }
   progress(owner: string, alertId: string, now = Date.now()) {
     const records = this.records(owner).filter(record => record.alertId === alertId);
     const last = records[0], policy = this.retryPolicy(owner);
     const used = records.filter(record => record.trigger === "auto_retry").length;
-    const state = !last ? "idle" : last.requiresManual ? "manual_required" : last.status === "simulated" || last.duplicateOf ? "succeeded" :
+    const state = !last ? "idle" : last.cancelled ? "cancelled" : last.requiresManual ? "manual_required" : last.status === "simulated" || last.duplicateOf ? "succeeded" :
       last.status === "skipped" ? "skipped" : !policy.enabled ? "paused" : used >= policy.maxRetries ? "exhausted" : "waiting";
     const nextAt = state === "waiting" ? new Date(Date.parse(last.time) + policy.intervalSeconds * 1000).toISOString() : null;
     return { state, used, ...policy, nextAt, due: nextAt !== null && Date.parse(nextAt) <= now, lastRecordId: last?.id };
@@ -64,21 +74,26 @@ export class ReportNotifications {
     try { this.save(); } catch (error) { this.data.records = this.data.records.filter(item => item !== record); throw error; }
     return record;
   }
-  simulation(owner: string) { return this.data.simulation?.[owner] ?? "success"; }
+  cancel(owner: string, alertId: string, reason: string) {
+    const parent = this.records(owner).find(record => record.alertId === alertId);
+    if (!parent || parent.status !== "failed") return parent;
+    const record: SendRecord = { ...parent, id: randomUUID(), key: "cancelled:" + parent.id, parentId: parent.id,
+      trigger: "cancelled", status: "skipped", requiresManual: false, cancelled: true, reason, time: new Date().toISOString() };
+    return this.mutate(() => { this.data.records.unshift(record); return record; });
+  }
+  simulation(owner: string) { return this.data.simulation && Object.hasOwn(this.data.simulation, owner) ? this.data.simulation[owner] : "success"; }
   setSimulation(owner: string, mode: "success" | "fail_once" | "always_fail") {
-    (this.data.simulation ??= {})[owner] = mode; this.save(); return mode;
+    return this.mutate(() => { this.setOwner(this.data.simulation ??= {}, owner, mode); return mode; });
   }
   put(owner: string, input: RuleInput, id?: string) {
     const existing = id ? this.rules(owner).find(rule => rule.id === id) : undefined;
     if (id && !existing) return undefined;
     const value = { ...recipientRuleSchema.parse(input), id: existing?.id ?? randomUUID(), owner, updatedAt: new Date().toISOString() };
-    if (existing) Object.assign(existing, value); else this.data.rules.push(value);
-    this.save(); return value;
+    return this.mutate(() => { if (existing) Object.assign(existing, value); else this.data.rules.push(value); return value; });
   }
   remove(owner: string, id: string) {
     if (!this.rules(owner).some(rule => rule.id === id)) return false;
-    this.data.rules = this.data.rules.filter(rule => rule.owner !== owner || rule.id !== id);
-    this.save(); return true;
+    return this.mutate(() => { this.data.rules = this.data.rules.filter(rule => rule.owner !== owner || rule.id !== id); return true; });
   }
   preview(owner: string, alert: Alert) {
     const matched = this.rules(owner).filter(rule => rule.enabled && (rule.account === "*" || rule.account === alert.account) &&
@@ -129,11 +144,11 @@ export class ReportNotifications {
       time: new Date().toISOString(), mode: "mock", status: sent ? "skipped" : fails ? "failed" : preview.readiness === "ready" ? "simulated" : "skipped",
       reason: sent ? "相同报告已发送给相同收件人，本次请求去重跳过" : fails ? "模拟投递器暂时不可用，未投递，可重试或预览后手动补发" : preview.readiness === "ready" ? "模拟投递完成，未发送真实邮件" : preview.readiness === "no_recipients" ? "无匹配且启用的收件规则，已跳过" : "尚无 RCA 报告，已跳过",
     };
-    if (fails && simulation === "fail_once") (this.data.simulation ??= {})[owner] = "success";
+    if (fails && simulation === "fail_once") this.setOwner(this.data.simulation ??= {}, owner, "success");
     this.data.records.unshift(record);
     try { this.save(); } catch (error) {
       this.data.records = this.data.records.filter(item => item !== record);
-      (this.data.simulation ??= {})[owner] = simulation; throw error;
+      this.setOwner(this.data.simulation ??= {}, owner, simulation); throw error;
     }
     return { record, duplicate: false };
   }

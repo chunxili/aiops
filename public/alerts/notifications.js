@@ -37,16 +37,19 @@ window.AlertNotifications = (() => {
     }
   }
   async function records() {
-    const values = (await api('/notification-records')).records;
+    const all = (await api('/notification-records')).records;
+    const values = all.filter(record => ($('record-scope').value !== 'selected' || record.alertId === selected) &&
+      (!$('record-status').value || record.status === $('record-status').value));
+    $('record-count').textContent = '匹配 ' + values.length + ' 条，展示最近 50 条';
     $('notification-records').replaceChildren();
-    if (!values.length) $('notification-records').append(el('p', '暂无模拟发送记录。选择告警后可预览并手动补发。'));
-    for (const record of values) {
+    if (!values.length) $('notification-records').append(el('p', all.length ? '没有符合当前筛选条件的记录。' : '暂无模拟发送记录。选择告警后可预览并手动补发。'));
+    for (const record of values.slice(0, 50)) {
       const card = el('article', null, 'send-record');
-      card.append(el('strong', ({ automatic: '自动 · ', auto_retry: '自动重试 · ', retry: '手动重试 · ', manual: '手动补发 · ' }[record.trigger] || '手动 · ') + ({ simulated: '模拟成功', failed: '模拟失败', skipped: '已跳过' }[record.status]) + ' · ' + record.subject),
+      card.append(el('strong', ({ automatic: '自动 · ', auto_retry: '自动重试 · ', retry: '手动重试 · ', manual: '手动补发 · ', cancelled: '调度停止 · ' }[record.trigger] || '手动 · ') + ({ simulated: '模拟成功', failed: '模拟失败', skipped: '已跳过' }[record.status]) + ' · ' + record.subject),
         el('p', time(record.time) + ' / ' + accountLabel(record.account) + ' / ' + severityLabel(record.severity)),
         el('p', '收件人：' + (record.recipients.join('；') || '无')), el('p', record.reason));
       const snapshot = el('details'); snapshot.append(el('summary', '查看当次报告快照'), el('pre', record.body)); card.append(snapshot);
-      card.append(el('small', '尝试 #' + (record.attempt || 1) + ' · 记录 ' + record.id + (record.parentId ? ' · 重试来源 ' + record.parentId : '') + (record.duplicateOf ? ' · 复用成功记录 ' + record.duplicateOf : '')));
+      card.append(el('small', (record.cancelled ? '调度停止事件' : '尝试 #' + (record.attempt || 1)) + ' · 记录 ' + record.id + (record.parentId ? ' · 来源 ' + record.parentId : '') + (record.duplicateOf ? ' · 复用成功记录 ' + record.duplicateOf : '')));
       if (record.status === 'failed') {
         const actions = el('div', null, 'actions');
         const retry = el('button', '重试此失败记录');
@@ -97,6 +100,7 @@ window.AlertNotifications = (() => {
   $('settings-close').onclick = () => $('notification-settings').close();
   $('preview-close').onclick = () => $('notification-preview').close();
   $('reset-rule').onclick = reset;
+  for (const id of ['record-scope', 'record-status']) $(id).onchange = () => records().catch(error => { $('notice').textContent = error.message; });
   $('save-retry-policy').onclick = async () => {
     if (!$('retry-interval').reportValidity() || !$('retry-max').reportValidity()) return;
     $('save-retry-policy').disabled = true;

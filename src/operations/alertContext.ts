@@ -34,8 +34,9 @@ export function alertDetail(run: Run) {
   if (run.finishedAt) timeline.push({ time: run.finishedAt, type: "report", title: "共享 Agent 完成 RCA", detail: "调查完成不代表故障已恢复；发布关联不等于因果确认", evidenceIds: [] });
   return {
     id: run.id, title: scenario?.title ?? "模拟告警", severity: scenario?.severity ?? "warning",
-    account: run.account, scenario: run.scenario, state: "firing", mode: "mock", startedAt: run.startedAt,
-    rcaStatus: run.result?.rca_report?.status ?? "failed", report: run.result?.rca_report,
+    account: run.account, scenario: run.scenario, state: run.alertState?.status ?? "firing", mode: "mock", startedAt: run.startedAt,
+    incidentId: run.incidentId ?? run.id, handlingHistory: run.alertState?.history ?? [],
+    rcaStatus: run.result?.rca_report?.status ?? (run.status === "running" ? "running" : "failed"), report: run.result?.rca_report,
     error: run.error, followUps: run.followUps ?? [],
     notification: run.notification ?? { status: run.status === "completed" ? "pending" : "not_ready", reason: run.status === "completed" ? "等待自动模拟发送" : "RCA 尚未完成或失败，不自动发送" },
     timeline: timeline.filter(event => Number.isFinite(Date.parse(event.time))).sort((a, b) => Date.parse(a.time) - Date.parse(b.time)),

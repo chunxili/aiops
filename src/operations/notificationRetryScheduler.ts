@@ -17,6 +17,11 @@ export class NotificationRetryScheduler {
       let current = record;
       let progress = this.notifications.progress(record.owner, record.alertId, now);
       try {
+        const superseded = this.service.latestAlerts(record.owner).some(latest => (latest.incidentId ?? latest.id) === (run.incidentId ?? run.id) && latest.id !== run.id);
+        if (run.alertState?.status === "resolved" || superseded) {
+          current = this.notifications.cancel(record.owner, record.alertId, superseded ? "已有新调查报告，旧报告自动重试已停止" : "告警已人工标记恢复，自动重试已停止")!;
+          progress = this.notifications.progress(record.owner, record.alertId, now);
+        }
         if (progress.due) {
           try {
             current = this.notifications.retry(record.owner, alertDetail(run), record.id,

@@ -28,4 +28,7 @@ dialog::backdrop { background: #152a4266; }
 .recipient-rule, .send-record { border: 1px solid #dee5ed; border-radius: 6px; padding: 14px; margin: 12px 0; background: white; overflow-wrap: anywhere; }
 .recipient-rule .actions { margin: 10px 0 0; }
 .delivery-records { margin-top: 30px; padding-top: 20px; border-top: 1px solid #dee5ed; }
+.handling-form { display: grid; grid-template-columns: auto minmax(0,1fr) auto; }
+.history-item { display: block; width: 100%; text-align: left; margin: 10px 0; }
+@media(max-width:580px) { .handling-form { grid-template-columns: 1fr; } }
 @media(max-width:580px) { .rule-editor { grid-template-columns: 1fr; } dialog { padding: 15px; } }

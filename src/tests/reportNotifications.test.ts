@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import express from "express";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OperationsService } from "../operations/service.js";
@@ -31,6 +31,129 @@ async function seed(base: string) {
   await request(base, "/demo", "POST", {});
   return (await (await request(base, "/")).json()).alerts;
 }
+
+it("completes RCA, automatic failure, exhausted retries, owner acknowledgement, makeup and resolution as one workflow", async () => {
+  await fixture(async (base, storage, operations, notifications) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await request(base, "/notification-rules", "POST", rule);
+    await request(base, "/notification-retry-policy", "PUT", { enabled: true, intervalSeconds: 1, maxRetries: 1 });
+    await request(base, "/notification-simulation", "PUT", { mode: "always_fail" });
+    const run = await operations.execute(user, "release_change", "alert", "wallpaper-prd", "分析发布异常");
+    expect(run.result?.rca_report?.hypotheses.some(h => h.explanation.includes("最近发布"))).toBe(true);
+    vi.setSystemTime(Date.now() + 1000);
+    new NotificationRetryScheduler(operations, notifications).tick();
+    let detail = await (await request(base, "/" + run.id)).json();
+    expect(detail.notification.status).toBe("manual_required");
+    expect(detail.retryProgress).toMatchObject({ used: 1, state: "exhausted", nextAt: null });
+    expect((await request(base, "/" + run.id + "/chat", "POST", { message: "还有哪些证据不足？" })).status).toBe(200);
+    expect((await request(base, "/" + run.id + "/state", "PUT", { status: "acknowledged", reason: "SRE 已接手" })).status).toBe(200);
+    await request(base, "/notification-simulation", "PUT", { mode: "success" });
+    const preview = await (await request(base, "/" + run.id + "/notification-preview")).json();
+    const send = { key: "complete-makeup", previewHash: preview.previewHash };
+    expect((await request(base, "/" + run.id + "/notifications", "POST", send)).status).toBe(201);
+    expect((await request(base, "/" + run.id + "/notifications", "POST", send)).status).toBe(200);
+    detail = await (await request(base, "/" + run.id + "/state", "PUT", { status: "resolved", reason: "演示复查完成，人工标记恢复" })).json();
+    expect(detail.state).toBe("resolved"); expect(detail.handlingHistory.map((e: { actor: string }) => e.actor)).toEqual(["alice", "alice"]);
+    expect(detail.followUps).toHaveLength(1);
+    expect(detail.retryProgress.state).toBe("cancelled");
+    const restored = new ReportNotifications(storage), restarted = new OperationsService(operations.storagePath);
+    registerAlertCenter(express(), restarted, restored); new NotificationRetryScheduler(restarted, restored).tick();
+    expect(restored.records("alice")).toHaveLength(3);
+    expect(restored.records("alice").filter(r => r.status === "simulated")).toHaveLength(1);
+    expect(restarted.get("alice", run.id)?.alertState?.status).toBe("resolved");
+  });
+});
+
+it("cancels pending retries on human resolution, audits once, and prevents cross-user state changes", async () => {
+  await fixture(async (base, _storage, operations, notifications) => {
+    notifications.put("alice", rule); notifications.setSimulation("alice", "always_fail");
+    const run = await operations.execute(user, "oom", "alert", "wallpaper-prd", "排查");
+    const input = { status: "resolved", reason: "已人工核实恢复" };
+    expect((await request(base, "/" + run.id + "/state", "PUT", input, "bob")).status).toBe(404);
+    expect((await request(base, "/" + run.id + "/state", "PUT", { ...input, reason: " " })).status).toBe(422);
+    await request(base, "/" + run.id + "/state", "PUT", input);
+    await request(base, "/" + run.id + "/state", "PUT", input);
+    const detail = await (await request(base, "/" + run.id)).json();
+    expect(detail.handlingHistory).toHaveLength(1);
+    expect(notifications.records("alice")[0]).toMatchObject({ trigger: "cancelled", cancelled: true, status: "skipped" });
+    new NotificationRetryScheduler(operations, notifications).tick(Date.now() + 3600_000);
+    expect(notifications.records("alice")).toHaveLength(2);
+    expect((await request(base, "/" + run.id + "/reinvestigate", "POST", {})).status).toBe(409);
+    expect((await request(base, "/" + run.id + "/state", "PUT", { status: "firing", reason: "新证据表明需继续调查" })).status).toBe(200);
+  });
+});
+
+it("deduplicates concurrent investigation requests and groups report versions under one alert", async () => {
+  await fixture(async (base, _storage, operations, notifications) => {
+    const alerts = await seed(base), root = alerts.find((a: { scenario: string }) => a.scenario === "release_change");
+    const responses = await Promise.all([request(base, "/" + root.id + "/reinvestigate", "POST", { key: "rerun-once" }), request(base, "/" + root.id + "/reinvestigate", "POST", { key: "rerun-once" })]);
+    const versions = await Promise.all(responses.map(r => r.json()));
+    expect(versions[0].id).toBe(versions[1].id);
+    expect((await (await request(base, "/")).json()).alerts).toHaveLength(4);
+    const latest = await (await request(base, "/" + versions[0].id)).json();
+    expect(latest.investigations).toHaveLength(2); expect(latest.incidentId).toBe(root.id);
+    expect(new OperationsService(operations.storagePath).latestAlerts("alice")).toHaveLength(4);
+    expect(notifications.records("alice")).toHaveLength(5);
+    const other = alerts.find((a: { id: string }) => a.id !== root.id);
+    expect((await request(base, "/" + other.id + "/reinvestigate", "POST", { key: "rerun-once" })).status).toBe(409);
+  });
+});
+
+it("stops stale investigation retries when a replacement report is created", async () => {
+  await fixture(async (base, _storage, operations, notifications) => {
+    notifications.put("alice", rule); notifications.setSimulation("alice", "always_fail");
+    const first = await operations.execute(user, "oom", "alert", "wallpaper-prd", "排查");
+    await request(base, "/" + first.id + "/reinvestigate", "POST", { key: "replace" });
+    new NotificationRetryScheduler(operations, notifications).tick();
+    expect(notifications.progress("alice", first.id).state).toBe("cancelled");
+    expect(operations.latestAlerts("alice")).toHaveLength(1);
+  });
+});
+
+it("rolls back configuration after storage failure and isolates unusual identity keys", async () => {
+  await fixture(async (_base, storage, _operations, notifications) => {
+    notifications.put("alice", rule);
+    notifications.setRetryPolicy("__proto__", { enabled: false, intervalSeconds: 10, maxRetries: 0 });
+    notifications.setSimulation("__proto__", "always_fail");
+    expect(new ReportNotifications(storage).simulation("__proto__")).toBe("always_fail");
+    expect(notifications.retryPolicy("bob").enabled).toBe(true);
+    mkdirSync(storage + ".tmp");
+    try {
+      expect(() => notifications.setRetryPolicy("alice", { enabled: false, intervalSeconds: 1, maxRetries: 0 })).toThrow();
+      expect(notifications.retryPolicy("alice").enabled).toBe(true);
+      expect(() => notifications.setSimulation("alice", "always_fail")).toThrow();
+      expect(notifications.simulation("alice")).toBe("success");
+      expect(() => notifications.put("alice", { ...rule, name: "保存失败" }, notifications.rules("alice")[0].id)).toThrow();
+      expect(notifications.rules("alice")[0].name).toBe(rule.name);
+    } finally { rmSync(storage + ".tmp", { recursive: true }); }
+  });
+});
+
+it("does not send a report if the alert is resolved while RCA is still running", async () => {
+  await fixture(async (_base, _storage, operations, notifications) => {
+    notifications.put("alice", rule);
+    const pending = operations.execute(user, "oom", "alert", "wallpaper-prd", "排查");
+    const run = operations.latestAlerts("alice")[0];
+    operations.setAlertState("alice", run.id, "resolved", "人工确认恢复", "alice");
+    await pending;
+    expect(run.result?.rca_report).toBeDefined();
+    expect(notifications.records("alice")).toHaveLength(0);
+  });
+});
+
+it("does not expose an unpersisted handling or notification state after a write failure", async () => {
+  await fixture(async (_base, _storage, operations) => {
+    const run = await operations.execute(user, "oom", "alert", "wallpaper-prd", "排查");
+    const before = structuredClone(run.notification);
+    mkdirSync(operations.storagePath + ".tmp");
+    try {
+      expect(() => operations.setAlertState("alice", run.id, "resolved", "标记恢复", "alice")).toThrow();
+      expect(run.alertState).toBeUndefined();
+      expect(() => operations.updateNotification("alice", run.id, { status: "manual_required", reason: "失败", updatedAt: new Date().toISOString() })).toThrow();
+      expect(run.notification).toEqual(before);
+    } finally { rmSync(operations.storagePath + ".tmp", { recursive: true }); }
+  });
+});
 
 it("automatically retries only when due and the timer stops after success", async () => {
   await fixture(async (_base, _storage, operations, notifications) => {
