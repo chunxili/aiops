@@ -31,7 +31,11 @@ flowchart TD
 
 ## 接口与边界
 
-`POST /api/agent/chat` 新增 `channel: "platform"`，携带 `message`、`conversation_id`、`request_id`；可传 `accounts` 作为前端选择范围。现有普通聊天及 RCA 契约保持兼容。响应包括 answer、accounts、tool_calls、可选 change 或 needs_clarification。当前响应为 JSON，未宣称模型原生流式 Token 输出。
+`POST /api/agent/chat` 使用 `channel: "platform"`，携带 `message`、`conversation_id`、`request_id`；可传 `accounts` 作为前端选择范围。现有普通聊天及 RCA 契约保持兼容。默认响应为 JSON；前端发送 `Accept: text/event-stream` 开启 SSE。响应包括 answer、accounts、tool_calls、trace、可选 change 或 needs_clarification。
+
+SSE 按实际执行顺序返回 `account → authorization → plan_start → plan → tool_start/tool_result → correlation → answer_start → delta → done`。工具事件按账号分别记录，可并行交错；最终 `done.result` 是完整权威结果，澄清或变更说明可能替换/补充先前的初步总结。每条过程事件带递增序号与时间，界面展示账号来源、工具状态、查询记录数、联动阶段和可折叠的执行轨迹；个人历史保存这些轨迹，但它们不是模型的隐藏思考过程。
+
+假数据使用 `mock-chunks` 明确标注模拟分段输出；本地 OpenAI 兼容适配器使用 `stream: true` 转发原生 `delta.content`（`model-stream`）。没有流式方法的自定义适配器标注 `buffered`，不伪装成原生 Token 流。停止按钮中止请求并通知后端取消；保留部分证据及文字并标记未完成。断流、模型流缺少 `[DONE]`、权限拒绝、超时均不会显示分析成功。流发送心跳、防代理缓冲，处理背压，最长运行 120 秒。同请求重放不重新查工具或创建变更；重放轨迹明确标记缓存结果。
 
 只读结果来自 `/api/modules` 相同的本地模拟快照。`query_cluster_status`、`query_aws_health`、`query_service_cost`、`query_certificates`、`query_waf` 均经过模块权限检查。费用还支持上月、EC2、RI/SP、单位成本。模拟模型采用明确标注的规则演示；配置本地 OpenAI 兼容模型后，规划器从有权限的完整工具目录选择工具并基于返回证据总结，不依赖演示关键词。模型错误不会伪装为已完成分析。
 

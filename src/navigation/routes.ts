@@ -66,7 +66,7 @@ export function registerNavigation(app: express.Express) {
   });
   app.get("/agent-chat/demo/content", (_req, res) => res.send(moduleContent("Agent-Chat-Workspace.html", true)));
   app.get("/agent-chat/demo/:asset", (req, res) => {
-    if (!["agent-workspace.css", "agent-workspace.js", "agent-query-flow.js", "agent-module-chat.js", "agent-alert-context.js"].includes(req.params.asset)) {
+    if (!["agent-workspace.css", "agent-workspace.js", "agent-query-flow.js", "agent-stream.js", "agent-module-chat.js", "agent-alert-context.js"].includes(req.params.asset)) {
       return res.sendStatus(404);
     }
     return res.sendFile(resolve(req.params.asset));

@@ -13,6 +13,8 @@ import { ModuleError, ModuleStore, type ChangeInput } from "./store.js";
 export const platformChatSchema = z.object({ channel: z.literal("platform"), message: z.string().trim().min(1).max(4000), conversation_id: z.string().min(1).max(100), request_id: z.string().min(1).max(100), accounts: z.array(z.enum(accounts)).max(2).optional() }).strict();
 type Input = z.infer<typeof platformChatSchema>;
 type Session = { scope: string[]; message: string; pending?: string; replay: Map<string, { input: string; result: unknown }> };
+export type ChatEvent = { type: string; seq: number; time: string; [key: string]: unknown };
+export type ChatStreamOptions = { signal?: AbortSignal; onEvent?: (event: ChatEvent) => void | Promise<void> };
 const domains: { module: ModuleName; name: string; category: "EKS" | "FinOps" | "Resource"; words: RegExp }[] = [
   { module: "eks", name: "query_cluster_status", category: "EKS", words: /集群|节点|pod|eks|render|资源|日志|pending/i },
   { module: "health", name: "query_aws_health", category: "Resource", words: /health|健康事件|维护事件|云事件/i },
@@ -24,7 +26,28 @@ export class PlatformChat {
   private sessions = new Map<string, Session>();
   private active = new Set<string>();
   constructor(private store: ModuleStore, private model: () => ModelClient = getModelClient) {}
-  async chat(input: Input, identity: UserIdentity) {
+  async chat(input: Input, identity: UserIdentity, options: ChatStreamOptions = {}) {
+    const trace: ChatEvent[] = [];
+    let seq = 0, streamedAnswer = false;
+    const emit = async (type: string, data: Record<string, unknown> = {}) => {
+      options.signal?.throwIfAborted();
+      const event: ChatEvent = { ...data, type, seq: ++seq, time: new Date().toISOString() };
+      if (!["delta", "done"].includes(type)) { const { result: _result, ...metadata } = event; trace.push(metadata); }
+      await options.onEvent?.(event);
+    };
+    const output = async (answer: string, mock = true) => {
+      await emit("answer_start", { mode: mock ? "mock-chunks" : "buffered", label: mock ? "模拟结论分段输出" : "模型完整回答分段传输" });
+      for (const chunk of answer.match(/.{1,32}|\n/gs) ?? []) {
+        await emit("delta", { text: chunk });
+        if (options.onEvent && mock) await new Promise<void>((resolve, reject) => {
+          const done = () => { options.signal?.removeEventListener("abort", cancel); resolve(); };
+          const timer = setTimeout(done, 20);
+          const cancel = () => { clearTimeout(timer); options.signal?.removeEventListener("abort", cancel); reject(options.signal?.reason); };
+          options.signal?.addEventListener("abort", cancel, { once: true });
+        });
+      }
+      streamedAnswer = true;
+    };
     const key = identity.userId + ":" + input.conversation_id;
     if (this.active.has(key)) throw new ModuleError("当前会话正在处理，请稍后重试", 409);
     const session: Session = this.sessions.get(key) ?? { scope: [], message: "", replay: new Map() };
@@ -33,7 +56,11 @@ export class PlatformChat {
       if (previous.input !== encoded) throw new ModuleError("请求编号已用于其他问题", 409);
       const cached = previous.result as { tool_calls: ToolCall[]; change?: unknown };
       if (cached.tool_calls.some(call => !identity.modulePermissions.includes(call.result.category)) || (cached.change && !identity.modulePermissions.includes("Delivery"))) throw new ModuleError("当前权限不允许读取该请求结果", 403);
-      return structuredClone(previous.result);
+      await emit("replay", { label: "复用相同请求结果，未重新调用工具或创建变更" });
+      const replayed = structuredClone(previous.result) as { answer: string; trace?: ChatEvent[] };
+      await output(replayed.answer); replayed.trace = trace;
+      await emit("done", { result: replayed });
+      return replayed;
     }
     this.active.add(key);
     try {
@@ -42,6 +69,7 @@ export class PlatformChat {
       let scope: string[] = accounts.filter(account => scopeText.toLowerCase().includes(account) || (account.endsWith("prd") ? /\bprd\b|生产/i : /\bstg\b|测试/i).test(scopeText));
       if (/多账号|两个账号|所有账号|全部账号|跨账号/.test(scopeText)) scope = [...accounts];
       if (!scope.length) scope = input.accounts?.length ? input.accounts : session.scope;
+      await emit("account", { accounts: scope, source: scopeText !== message || /prd|stg|账号|生产|测试/i.test(message) ? "message" : input.accounts?.length ? "picker" : "conversation", label: scope.length ? "已识别查询账号" : "需要补充账号" });
       const clarify = (answer: string) => ({ mode: "mock", conversation_id: input.conversation_id, answer, needs_clarification: true, tool_calls: [], accounts: scope });
       let result: unknown;
       if (!scope.length) { session.pending = message; result = clarify("请指定 wallpaper-prd（生产）、wallpaper-stg（测试），或两个账号一起查询。"); }
@@ -57,11 +85,18 @@ export class PlatformChat {
         else if (!selected.length) { session.pending = message; result = clarify("你想查询集群、AWS Health、费用、证书还是 WAF？变更请说明账号、目标及操作。"); }
         else {
           for (const domain of selected) if (!identity.modulePermissions.includes(modules[domain.module].permission)) throw new ModuleError("没有" + modules[domain.module].title + "模块权限", 403);
+          await emit("authorization", { status: "passed", label: "模块权限检查通过；仅开放授权工具" });
           const definitions: ToolDefinition[] = selected.map(domain => ({
             manifest: { name: domain.name, category: domain.category, description: modules[domain.module].title + "：" + domain.words.source, readOnly: true, examples: [], phases: ["query"] }, keywords: [""],
             handler: async () => {
               const module = domain.module === "cost-explorer" && /单位成本/.test(message) ? "unit-cost" : domain.module === "cost-explorer" && /ri\/sp|预留|覆盖率/i.test(message) ? "commitments" : domain.module;
-              const snapshots = await Promise.all(scope.map(async account => ({ ...this.store.query(identity.userId, module, { account: account as typeof accounts[number], period: /上月/.test(message) ? "previous" : "current", ...(/\bEC2\b/i.test(message) ? { service: "EC2" as const } : {}) }), queryAccount: account })));
+              const snapshots = await Promise.all(scope.map(async account => {
+                await emit("tool_start", { tool: domain.name, account, label: "查询" + modules[module].title });
+                options.signal?.throwIfAborted();
+                const snapshot = { ...this.store.query(identity.userId, module, { account: account as typeof accounts[number], period: /上月/.test(message) ? "previous" : "current", ...(/\bEC2\b/i.test(message) ? { service: "EC2" as const } : {}) }), queryAccount: account };
+                await emit("tool_result", { tool: domain.name, account, count: snapshot.items.length, label: "查询完成", result: snapshot });
+                return snapshot;
+              }));
               return { tool: domain.name, category: domain.category, readonly: true, summary: modules[module].title + " · " + scope.join(" / "), data: { snapshots } };
             },
           }));
@@ -70,18 +105,34 @@ export class PlatformChat {
           const graph = new StateGraph(state)
             .addNode("plan", async () => {
               // Real model planning is constrained to this request's authorized tool catalog.
-              const plan = client.planTools ? await client.planTools(message + "；账号范围：" + scope.join(",") + "；上一轮：" + session.message, registry) : undefined;
+              await emit("plan_start", { label: demo ? "演示规划器选择模块工具" : "本地模型正在规划授权工具" });
+              options.signal?.throwIfAborted();
+              const plan = client.planTools ? await client.planTools(message + "；账号范围：" + scope.join(",") + "；上一轮：" + session.message, registry, options.signal) : undefined;
               const planned = plan?.flatMap(step => step.tools) ?? registry.names();
               if (planned.some(name => !registry.names().includes(name))) throw new ModuleError("模型计划包含未授权工具", 403);
               if (!planned.length) throw new ModuleError("模型未能选出工具，请补充查询目标或模块", 422);
-              return { names: [...new Set(planned)] };
+              const names = [...new Set(planned)];
+              await emit("plan", { tools: names, accounts: scope, planner: demo ? "demo-rule" : "model", label: "工具计划已校验，将按账号并行取证" });
+              return { names };
             })
             .addNode("tools", async s => ({ calls: await Promise.all(s.names.map(async name => ({ name, result: await registry.run(name) }))) }))
-            .addNode("summarize", async s => ({ answer: client instanceof MockModelClient ? this.summarize(s.calls) : await client.complete({ message: message + "。请用中文，仅依据工具证据总结，标注假数据，不把相关性当因果。" }, registry, s.calls) }))
+            .addNode("summarize", async s => {
+              await emit("correlation", { accounts: scope, tools: s.names, label: scope.length > 1 ? "按账号保留证据，比较状态、费用与影响范围；关联不等于因果" : "汇总当前账号工具证据" });
+              const request = { message: message + "。请用中文，仅依据工具证据总结，标注假数据，不把相关性当因果。" };
+              if (!demo && client.streamComplete && options.onEvent) {
+                await emit("answer_start", { mode: "model-stream", label: "本地模型增量输出" });
+                let answer = "";
+                for await (const text of client.streamComplete(request, registry, s.calls, options.signal)) { answer += text; await emit("delta", { text }); }
+                streamedAnswer = true; return { answer };
+              }
+              const answer = demo ? this.summarize(s.calls) : await client.complete(request, registry, s.calls);
+              await output(answer, demo); return { answer };
+            })
             .addEdge(START, "plan").addEdge("plan", "tools").addEdge("tools", "summarize").addEdge("summarize", END).compile();
           const analyzed = await graph.invoke({ names: [], calls: [], answer: "" });
           let change;
           if (write) {
+            options.signal?.throwIfAborted();
             if (!identity.modulePermissions.includes("Delivery")) throw new ModuleError("没有变更审批权限", 403);
             if (scope.length !== 1) { session.pending = message; result = { ...clarify("变更必须指定一个账号，请选择生产或测试；目前尚未创建计划或执行。"), tool_calls: analyzed.calls }; }
             else {
@@ -98,6 +149,7 @@ export class PlatformChat {
                 else {
                   const type: ChangeInput["type"] = certificate ? /部署/.test(message) ? "deploy_certificate" : /验证/.test(message) ? "validate_certificate" : "renew_certificate" : /解封|移除/.test(message) ? "unblock_ip" : "block_ip";
                   change = this.store.createChange(identity.userId, { type, target: target.id, cidr, reason: message.slice(0, 500), key: "chat-" + createHash("sha256").update(key + ":" + input.request_id).digest("hex") });
+                  await emit("change", { id: change.id, status: change.status, label: "仅创建待审批计划，尚未执行" });
                 }
               }
             }
@@ -106,10 +158,15 @@ export class PlatformChat {
           session.scope = scope; session.message = selected.map(domain => modules[domain.module].title).join("、") + "；" + message;
         }
       }
+      const response = result as { answer: string; trace?: ChatEvent[] };
+      // Clarification can replace a preliminary read-only summary; done carries the authoritative text.
+      if (!streamedAnswer) await output(response.answer);
+      response.trace = trace;
       session.replay.set(input.request_id, { input: encoded, result });
       if (session.replay.size > 100) session.replay.delete(session.replay.keys().next().value!);
       this.sessions.delete(key); this.sessions.set(key, session);
       if (this.sessions.size > 500) this.sessions.delete(this.sessions.keys().next().value!);
+      await emit("done", { result });
       return structuredClone(result);
     } finally { this.active.delete(key); }
   }

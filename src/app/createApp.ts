@@ -18,6 +18,7 @@ import { OperationsService } from "../operations/service.js";
 import { registerModules } from "../modules/routes.js";
 import { ModuleError, ModuleStore } from "../modules/store.js";
 import { PlatformChat, platformChatSchema } from "../modules/chat.js";
+import { streamPlatformChat } from "../modules/chatStream.js";
 
 export function createApp() {
   const app = express();
@@ -60,7 +61,9 @@ export function createApp() {
     try {
       if (req.path === "/api/agent/chat" && req.body.channel === "platform") {
         if (req.header("sec-fetch-site") && !["same-origin", "none"].includes(req.header("sec-fetch-site")!)) { res.sendStatus(403); return; }
-        const result = await platformChat.chat(platformChatSchema.parse(req.body), extractIdentity(req, trustedIdentity));
+        const input = platformChatSchema.parse(req.body), identity = extractIdentity(req, trustedIdentity);
+        if (req.header("accept")?.includes("text/event-stream")) { await streamPlatformChat(res, platformChat, input, identity); return; }
+        const result = await platformChat.chat(input, identity);
         res.set("Cache-Control", "no-store").json(result); return;
       }
       const request = chatRequestSchema.parse(req.body);

@@ -11,7 +11,33 @@
   function card(message) {
     const data = message.platform, host = document.createElement('div');
     host.className = 'answer';
-    host.innerHTML = '<div class="agent-label">◈ 统一 Agent · 模拟数据</div><p style="white-space:pre-wrap">' + esc(data.answer) + '</p>';
+    host.innerHTML = '<div class="agent-label">◈ 统一 Agent · 模拟数据' + (data.streaming ? ' · 正在分析' : data.incomplete ? ' · 未完成' : '') + '</div>';
+    if (data.trace?.length) {
+      const account = data.trace.find(event => event.type === 'account');
+      if (account?.accounts?.length) {
+        const scope = document.createElement('div'); scope.className = 'trace'; scope.textContent = '查询账号：' + account.accounts.join(' / '); host.append(scope);
+      }
+      const timeline = document.createElement('details'); timeline.open = Boolean(data.streaming || data.incomplete); timeline.className = 'agent-process';
+      timeline.innerHTML = '<summary>账号识别 · 工具调用 · 联动分析过程（' + data.trace.filter(event => event.type === 'tool_result').length + ' 次查询完成）</summary>';
+      const list = document.createElement('ol');
+      for (const event of data.trace) {
+        if (['tool_start', 'tool_result'].includes(event.type)) continue;
+        const item = document.createElement('li');
+        const source = { message: '用户问题', picker: '手动范围', conversation: '会话上下文' }[event.source];
+        item.textContent = [event.time ? new Date(event.time).toLocaleTimeString('zh-CN', { hour12: false }) : '', event.label || event.type, event.accounts?.join(' / '), source, event.tool, event.account, event.count === undefined ? '' : event.count + ' 条', event.tools?.join('、')].filter(Boolean).join(' · ');
+        list.append(item);
+      }
+      timeline.append(list);
+      const tools = new Map();
+      for (const event of data.trace.filter(event => ['tool_start', 'tool_result'].includes(event.type))) tools.set(event.tool + ':' + event.account, event);
+      if (tools.size) {
+        const table = document.createElement('div'); table.className = 'table';
+        table.innerHTML = '<table><thead><tr><th>账号</th><th>工具</th><th>状态</th><th>记录数</th></tr></thead><tbody>' + [...tools.values()].map(event => '<tr><td>' + esc(event.account) + '</td><td>' + esc(event.tool) + '</td><td>' + (event.type === 'tool_result' ? '✓ 已完成' : data.incomplete ? '未完成' : '正在查询…') + '</td><td>' + esc(event.count ?? '—') + '</td></tr>').join('') + '</tbody></table>';
+        timeline.append(table);
+      }
+      host.append(timeline);
+    }
+    const answer = document.createElement('p'); answer.className = 'stream-answer'; answer.style.whiteSpace = 'pre-wrap'; answer.textContent = data.answer || (data.streaming ? '等待工具证据与分析结论…' : ''); host.append(answer);
     for (const call of data.tool_calls || []) {
       const rows = (call.result.data.snapshots || []).flatMap(snapshot => snapshot.items.map(item => ({ account: snapshot.queryAccount, ...item })));
       if (rows.length) {
@@ -71,14 +97,33 @@
     const chat = current;
     chat.platformId ||= crypto.randomUUID();
     chat.messages.push({ role: 'user', text: question }); $('input').value = '';
-    busy = true; abort = new AbortController(); $('send').textContent = '■'; render();
-    const progress = document.createElement('div'); progress.className = 'trace'; progress.textContent = '正在识别账号、校验权限并查询共享模块数据…'; $('feed').append(progress);
+    const message = { role: 'assistant', platform: { answer: '', tool_calls: [], trace: [], streaming: true } };
+    chat.messages.push(message);
+    busy = true; abort = new AbortController(); $('send').textContent = '■'; $('send').title = '停止生成'; render();
     try {
-      const result = await api('/api/agent/chat', { channel: 'platform', conversation_id: chat.platformId, request_id: crypto.randomUUID(), message: question, accounts: selectedScope });
-      chat.messages.push({ role: 'assistant', platform: result }); save(); render();
+      const response = await fetch('/api/agent/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify({ channel: 'platform', conversation_id: chat.platformId, request_id: crypto.randomUUID(), message: question, accounts: selectedScope }), signal: abort.signal });
+      if (!response.ok) { const error = await response.json(); throw new Error(error.detail || '请求失败'); }
+      if (!response.headers.get('content-type')?.includes('text/event-stream')) throw new Error('服务器未返回事件流');
+      await AgentSSE.read(response.body, event => {
+        const data = message.platform;
+        if (event.type === 'done') { message.platform = { ...event.result, streaming: false }; save(); }
+        else if (event.type === 'delta') data.answer += event.text;
+        else {
+          const { result, ...metadata } = event; data.trace.push(metadata);
+          if (event.type === 'tool_result') {
+            let call = data.tool_calls.find(call => call.name === event.tool);
+            if (!call) { call = { name: event.tool, result: { summary: event.tool, data: { snapshots: [] } } }; data.tool_calls.push(call); }
+            call.result.data.snapshots.push(result);
+          }
+        }
+        const atBottom = $('feed').scrollHeight - $('feed').scrollTop - $('feed').clientHeight < 100;
+        render(); if (atBottom) $('feed').scrollTop = $('feed').scrollHeight;
+      });
     } catch (error) {
-      chat.messages.push({ role: 'assistant', platform: { answer: error.name === 'AbortError' ? '已停止等待。未确认的变更不会执行；可在模块页核对待审批计划。' : '请求失败：' + error.message, tool_calls: [] } }); save(); render();
-    } finally { busy = false; abort = undefined; $('send').textContent = '↑'; $('feed').scrollTop = $('feed').scrollHeight; }
+      message.platform.streaming = false; message.platform.incomplete = true;
+      message.platform.answer += '\n' + (error.name === 'AbortError' ? '已停止生成。保留已取得的证据和部分结论，未确认的变更不会执行。' : '分析未完成：' + error.message);
+      save(); render();
+    } finally { busy = false; abort = undefined; $('send').textContent = '↑'; $('send').title = '发送'; $('feed').scrollTop = $('feed').scrollHeight; }
   };
   $('send').onclick = () => send();
   render();
