@@ -17,7 +17,7 @@ export type Run = {
   durationMs?: number; events: RunEvent[]; result?: ChatResponse; error?: string;
   feedback?: "helpful" | "unhelpful"; tokens: null; cost: null; mode: "mock";
   followUps?: { id: string; question: string; answer: string; time: string }[];
-  notification?: { status: "simulated" | "skipped" | "failed"; recordId?: string; reason: string; updatedAt: string };
+  notification?: { status: "simulated" | "skipped" | "failed" | "manual_required"; recordId?: string; reason: string; updatedAt: string };
 };
 
 class TracedRegistry extends ToolRegistry {
@@ -108,6 +108,7 @@ export class OperationsService {
   get(owner: string, id: string) { return this.list(owner).find(run => run.id === id); }
   updateNotification(owner: string, id: string, notification: NonNullable<Run["notification"]>) {
     const run = this.get(owner, id); if (!run) return;
+    if (JSON.stringify(run.notification) === JSON.stringify(notification)) return;
     run.notification = notification; this.save();
   }
   async followUp(user: UserIdentity, id: string, question: string) {

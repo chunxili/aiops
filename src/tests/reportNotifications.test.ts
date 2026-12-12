@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import express from "express";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,6 +7,8 @@ import { OperationsService } from "../operations/service.js";
 import { ReportNotifications } from "../operations/reportNotifications.js";
 import { registerAlertCenter } from "../operations/alertRoutes.js";
 import { alertDetail } from "../operations/alertContext.js";
+import { NotificationRetryScheduler } from "../operations/notificationRetryScheduler.js";
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 async function fixture(test: (base: string, storage: string, operations: OperationsService, notifications: ReportNotifications) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), "rca-notifications-")), storage = join(dir, "notifications.json");
@@ -20,7 +22,7 @@ async function fixture(test: (base: string, storage: string, operations: Operati
     await test("http://127.0.0.1:" + address.port + "/api/alert-center", storage, operations, notifications);
   } finally { server.close(); rmSync(dir, { recursive: true }); }
 }
-const rule = { name: "生产严重", account: "wallpaper-prd", severity: "critical", recipients: ["oncall@example.com"], enabled: true };
+const rule = { name: "生产严重", account: "wallpaper-prd", severity: "critical", recipients: ["oncall@example.com"], enabled: true } satisfies Parameters<ReportNotifications["put"]>[1];
 const user = { userId: "alice", username: "alice", groups: [], roles: [], modulePermissions: ["AIOps", "Alert", "EKS", "Log"] };
 function request(base: string, path: string, method = "GET", body?: unknown, user = "alice") {
   return fetch(base + path, { method, headers: { "Content-Type": "application/json", "x-user-id": user }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -29,6 +31,105 @@ async function seed(base: string) {
   await request(base, "/demo", "POST", {});
   return (await (await request(base, "/")).json()).alerts;
 }
+
+it("automatically retries only when due and the timer stops after success", async () => {
+  await fixture(async (_base, _storage, operations, notifications) => {
+    vi.useFakeTimers();
+    notifications.put("alice", rule as Parameters<ReportNotifications["put"]>[1]);
+    notifications.setRetryPolicy("alice", { enabled: true, intervalSeconds: 2, maxRetries: 2 });
+    notifications.setSimulation("alice", "fail_once");
+    const run = await operations.execute(user, "oom", "alert", "wallpaper-prd", "排查");
+    const scheduler = new NotificationRetryScheduler(operations, notifications);
+    scheduler.start(); scheduler.start();
+    try {
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(notifications.records("alice")).toHaveLength(1);
+      expect(notifications.progress("alice", run.id).state).toBe("waiting");
+      await vi.advanceTimersByTimeAsync(501);
+      expect(notifications.records("alice")).toHaveLength(2);
+      expect(notifications.records("alice")[0]).toMatchObject({ trigger: "auto_retry", status: "simulated", attempt: 2 });
+      expect(run.notification?.status).toBe("simulated");
+      expect(notifications.progress("alice", run.id)).toMatchObject({ state: "succeeded", used: 1, nextAt: null });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(notifications.records("alice")).toHaveLength(2);
+    } finally { scheduler.stop(); }
+  });
+});
+
+it("persists retry budgets across restart and requires human handling at the configured maximum", async () => {
+  await fixture(async (_base, storage, operations, notifications) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    notifications.put("alice", rule as Parameters<ReportNotifications["put"]>[1]);
+    notifications.setRetryPolicy("alice", { enabled: true, intervalSeconds: 1, maxRetries: 2 });
+    notifications.setSimulation("alice", "always_fail");
+    const run = await operations.execute(user, "oom", "alert", "wallpaper-prd", "排查");
+    vi.setSystemTime(Date.now() + 1000);
+    new NotificationRetryScheduler(operations, notifications).tick();
+    const restoredOps = new OperationsService(operations.storagePath), restored = new ReportNotifications(storage);
+    const scheduler = new NotificationRetryScheduler(restoredOps, restored);
+    expect(restored.progress("alice", run.id)).toMatchObject({ used: 1, state: "waiting" });
+    vi.setSystemTime(Date.now() + 1000); scheduler.tick(); scheduler.tick();
+    expect(restored.records("alice")).toHaveLength(3);
+    expect(restored.progress("alice", run.id)).toMatchObject({ used: 2, state: "exhausted", nextAt: null });
+    expect(restoredOps.get("alice", run.id)?.notification?.status).toBe("manual_required");
+    vi.setSystemTime(Date.now() + 60_000); scheduler.tick();
+    expect(restored.records("alice")).toHaveLength(3);
+    restored.setSimulation("alice", "success");
+    const detail = alertDetail(restoredOps.get("alice", run.id)!);
+    restored.send("alice", detail, "human-makeup", restored.preview("alice", detail).previewHash);
+    scheduler.tick();
+    expect(restoredOps.get("alice", run.id)?.notification?.status).toBe("simulated");
+  });
+});
+
+it("pauses retries when disabled and stops for human review when recipient rules change", async () => {
+  await fixture(async (_base, _storage, operations, notifications) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const config = notifications.put("alice", rule as Parameters<ReportNotifications["put"]>[1])!;
+    notifications.setRetryPolicy("alice", { enabled: false, intervalSeconds: 1, maxRetries: 2 });
+    notifications.setSimulation("alice", "always_fail");
+    const run = await operations.execute(user, "oom", "alert", "wallpaper-prd", "排查");
+    const scheduler = new NotificationRetryScheduler(operations, notifications);
+    vi.setSystemTime(Date.now() + 60_000); scheduler.tick();
+    expect(notifications.records("alice")).toHaveLength(1);
+    expect(notifications.progress("alice", run.id).state).toBe("paused");
+    notifications.put("alice", { ...rule, recipients: ["changed@example.com"] }, config.id);
+    notifications.setRetryPolicy("alice", { enabled: true, intervalSeconds: 1, maxRetries: 2 });
+    scheduler.tick();
+    expect(notifications.progress("alice", run.id).state).toBe("manual_required");
+    expect(notifications.records("alice")[0]).toMatchObject({ requiresManual: true, status: "skipped" });
+    expect(run.notification?.status).toBe("manual_required");
+    scheduler.tick(); expect(notifications.records("alice")).toHaveLength(2);
+  });
+});
+
+it("recovers a retry persisted before notification status update without another delivery", async () => {
+  await fixture(async (_base, storage, operations, notifications) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    notifications.put("alice", rule as Parameters<ReportNotifications["put"]>[1]);
+    notifications.setRetryPolicy("alice", { enabled: true, intervalSeconds: 1, maxRetries: 2 });
+    notifications.setSimulation("alice", "fail_once");
+    const run = await operations.execute(user, "oom", "alert", "wallpaper-prd", "排查");
+    vi.setSystemTime(Date.now() + 1000);
+    const spy = vi.spyOn(operations, "updateNotification").mockImplementationOnce(() => { throw new Error("crash window"); });
+    new NotificationRetryScheduler(operations, notifications).tick(); spy.mockRestore();
+    const restoredOps = new OperationsService(operations.storagePath), restored = new ReportNotifications(storage);
+    new NotificationRetryScheduler(restoredOps, restored).tick();
+    expect(restored.records("alice")).toHaveLength(2);
+    expect(restored.records("alice").filter(r => r.status === "simulated")).toHaveLength(1);
+    expect(restoredOps.get("alice", run.id)?.notification?.status).toBe("simulated");
+  });
+});
+
+it("validates retry policy and keeps policies and scheduler identities owner scoped", async () => {
+  await fixture(async base => {
+    expect((await request(base, "/notification-retry-policy", "PUT", { enabled: true, intervalSeconds: 1, maxRetries: 0 })).status).toBe(200);
+    expect((await (await request(base, "/notification-retry-policy", "GET", undefined, "bob")).json()).maxRetries).toBe(3);
+    for (const input of [{ enabled: true, intervalSeconds: 0, maxRetries: 2 }, { enabled: true, intervalSeconds: 1, maxRetries: 11 }, { enabled: true, intervalSeconds: 1.5, maxRetries: 2 }]) {
+      expect((await request(base, "/notification-retry-policy", "PUT", input)).status).toBe(422);
+    }
+  });
+});
 
 it("automatically sends after completed RCA using account and severity rules, while refresh and demo retries never resend", async () => {
   await fixture(async base => {

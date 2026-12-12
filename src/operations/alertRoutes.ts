@@ -4,7 +4,8 @@ import { z } from "zod";
 import { extractIdentity, type UserIdentity } from "../auth/identity.js";
 import { OperationsService } from "./service.js";
 import { alertDetail, alertScenarios } from "./alertContext.js";
-import { NotificationConflict, recipientRuleSchema, ReportNotifications } from "./reportNotifications.js";
+import { NotificationConflict, recipientRuleSchema, ReportNotifications, retryPolicySchema } from "./reportNotifications.js";
+import { NotificationRetryScheduler } from "./notificationRetryScheduler.js";
 
 export function registerAlertCenter(app: express.Express, service: OperationsService,
   notifications = new ReportNotifications(process.env.RCA_NOTIFICATION_DATA_FILE ?? service.storagePath + ".notifications")) {
@@ -12,10 +13,12 @@ export function registerAlertCenter(app: express.Express, service: OperationsSer
     const record = notifications.automatic(run.owner, alertDetail(run));
     return { status: record.status, recordId: record.id, reason: record.reason, updatedAt: record.time };
   });
+  app.locals.notificationRetryScheduler = new NotificationRetryScheduler(service, notifications);
+  const detail = (run: Parameters<typeof alertDetail>[0]) => ({ ...alertDetail(run), retryProgress: notifications.progress(run.owner, run.id) });
   app.get("/alert-center", (_req, res) => res.sendFile(resolve("public/alerts/index.html")));
   app.use("/alert-center/assets", express.static(resolve("public/alerts"), { index: false, dotfiles: "deny" }));
   const router = express.Router();
-  const requestKey = z.string().trim().min(1).max(100).refine(value => !value.startsWith("auto:"));
+  const requestKey = z.string().trim().min(1).max(100).refine(value => !/^(auto:|auto-retry:|blocked:)/.test(value));
   router.use((req, res, next) => {
     const trusted = process.env.AIOPS_TRUST_KEYCLOAK_PROXY === "true";
     if (trusted && !req.header("x-user-id")?.trim()) { res.sendStatus(401); return; }
@@ -36,7 +39,7 @@ export function registerAlertCenter(app: express.Express, service: OperationsSer
     initializing.set(user.userId, pending);
     try { await pending; } finally { initializing.delete(user.userId); }
   }
-  router.get("/", (_req, res) => res.json({ mode: "mock", alerts: service.list(res.locals.user.userId).filter(run => run.source === "alert").map(alertDetail) }));
+  router.get("/", (_req, res) => res.json({ mode: "mock", alerts: service.list(res.locals.user.userId).filter(run => run.source === "alert").map(detail) }));
   router.post("/demo", async (_req, res, next) => {
     try { await seed(res.locals.user); res.status(201).json({ mode: "mock" }); } catch (error) { next(error); }
   });
@@ -54,6 +57,11 @@ export function registerAlertCenter(app: express.Express, service: OperationsSer
     res.sendStatus(notifications.remove(res.locals.user.userId, req.params.ruleId) ? 204 : 404);
   });
   router.get("/notification-records", (_req, res) => res.json({ records: notifications.records(res.locals.user.userId), mode: "mock" }));
+  router.get("/notification-retry-policy", (_req, res) => res.json(notifications.retryPolicy(res.locals.user.userId)));
+  router.put("/notification-retry-policy", (req, res, next) => {
+    try { res.json(notifications.setRetryPolicy(res.locals.user.userId, retryPolicySchema.parse(req.body))); }
+    catch (error) { next(error); }
+  });
   router.get("/notification-simulation", (_req, res) => res.json({ mode: notifications.simulation(res.locals.user.userId) }));
   router.put("/notification-simulation", (req, res, next) => {
     try {
@@ -85,7 +93,7 @@ export function registerAlertCenter(app: express.Express, service: OperationsSer
       const original = service.get(res.locals.user.userId, req.params.id);
       if (!original || original.source !== "alert") { res.sendStatus(404); return; }
       const run = await service.execute(res.locals.user, original.scenario, "alert", original.account, "重新调查模拟告警");
-      res.status(201).json(alertDetail(run));
+      res.status(201).json(detail(run));
     } catch (error) { next(error); }
   });
   router.post("/:id/notifications", (req, res, next) => {
@@ -105,7 +113,7 @@ export function registerAlertCenter(app: express.Express, service: OperationsSer
   router.get("/:id", (req, res) => {
     const run = service.get(res.locals.user.userId, req.params.id);
     if (!run || run.source !== "alert") { res.sendStatus(404); return; }
-    res.json(alertDetail(run));
+    res.json(detail(run));
   });
   router.post("/:id/chat", async (req, res, next) => {
     try {

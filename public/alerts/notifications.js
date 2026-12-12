@@ -42,7 +42,7 @@ window.AlertNotifications = (() => {
     if (!values.length) $('notification-records').append(el('p', '暂无模拟发送记录。选择告警后可预览并手动补发。'));
     for (const record of values) {
       const card = el('article', null, 'send-record');
-      card.append(el('strong', ({ automatic: '自动 · ', retry: '重试 · ', manual: '手动补发 · ' }[record.trigger] || '手动 · ') + ({ simulated: '模拟成功', failed: '模拟失败', skipped: '已跳过' }[record.status]) + ' · ' + record.subject),
+      card.append(el('strong', ({ automatic: '自动 · ', auto_retry: '自动重试 · ', retry: '手动重试 · ', manual: '手动补发 · ' }[record.trigger] || '手动 · ') + ({ simulated: '模拟成功', failed: '模拟失败', skipped: '已跳过' }[record.status]) + ' · ' + record.subject),
         el('p', time(record.time) + ' / ' + accountLabel(record.account) + ' / ' + severityLabel(record.severity)),
         el('p', '收件人：' + (record.recipients.join('；') || '无')), el('p', record.reason));
       const snapshot = el('details'); snapshot.append(el('summary', '查看当次报告快照'), el('pre', record.body)); card.append(snapshot);
@@ -88,11 +88,24 @@ window.AlertNotifications = (() => {
   };
   $('notification-settings-open').onclick = async () => {
     reset(); $('notification-settings').showModal();
-    try { await loadRules(); $('delivery-simulation').value = (await api('/notification-simulation')).mode; } catch (error) { $('settings-notice').textContent = error.message; }
+    try {
+      await loadRules(); $('delivery-simulation').value = (await api('/notification-simulation')).mode;
+      const policy = await api('/notification-retry-policy');
+      $('auto-retry-enabled').checked = policy.enabled; $('retry-interval').value = policy.intervalSeconds; $('retry-max').value = policy.maxRetries;
+    } catch (error) { $('settings-notice').textContent = error.message; }
   };
   $('settings-close').onclick = () => $('notification-settings').close();
   $('preview-close').onclick = () => $('notification-preview').close();
   $('reset-rule').onclick = reset;
+  $('save-retry-policy').onclick = async () => {
+    if (!$('retry-interval').reportValidity() || !$('retry-max').reportValidity()) return;
+    $('save-retry-policy').disabled = true;
+    try {
+      await api('/notification-retry-policy', 'PUT', { enabled: $('auto-retry-enabled').checked, intervalSeconds: Number($('retry-interval').value), maxRetries: Number($('retry-max').value) });
+      $('settings-notice').textContent = '自动重试策略已保存，等待中的任务使用新策略。'; await refresh();
+    } catch (error) { $('settings-notice').textContent = error.message; }
+    finally { $('save-retry-policy').disabled = false; }
+  };
   $('save-simulation').onclick = async () => {
     $('save-simulation').disabled = true;
     try { await api('/notification-simulation', 'PUT', { mode: $('delivery-simulation').value }); $('settings-notice').textContent = '模拟投递设置已保存，仅影响当前用户后续尝试。'; }

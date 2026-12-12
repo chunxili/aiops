@@ -13,21 +13,24 @@ export const recipientRuleSchema = z.object({
   enabled: z.boolean(),
 }).strict();
 type RuleInput = z.infer<typeof recipientRuleSchema>;
+export const retryPolicySchema = z.object({ enabled: z.boolean(), intervalSeconds: z.number().int().min(1).max(3600), maxRetries: z.number().int().min(0).max(10) }).strict();
+export type RetryPolicy = z.infer<typeof retryPolicySchema>;
 export type RecipientRule = RuleInput & { id: string; owner: string; updatedAt: string };
 type Alert = ReturnType<typeof alertDetail>;
 export type SendRecord = {
   id: string; owner: string; alertId: string; key: string; account: string; severity: string;
   time: string; mode: "mock"; status: "simulated" | "skipped" | "failed"; reason: string;
   recipients: string[]; matchedRuleIds: string[]; subject: string; body: string;
-  trigger?: "automatic" | "manual" | "retry";
+  trigger?: "automatic" | "manual" | "retry" | "auto_retry";
   parentId?: string; attempt?: number; duplicateOf?: string; previewHash?: string;
+  requiresManual?: boolean;
 };
 export class NotificationConflict extends Error {}
 
 // This sink only writes local records. It has no SMTP or external HTTP transport.
 export class ReportNotifications {
   private readonly path: string;
-  private readonly data: { rules: RecipientRule[]; records: SendRecord[]; simulation?: Record<string, "success" | "fail_once" | "always_fail"> };
+  private readonly data: { rules: RecipientRule[]; records: SendRecord[]; simulation?: Record<string, "success" | "fail_once" | "always_fail">; retryPolicies?: Record<string, RetryPolicy> };
   constructor(path: string) {
     this.path = resolve(path);
     this.data = existsSync(this.path) ? JSON.parse(readFileSync(this.path, "utf8")) : { rules: [], records: [] };
@@ -38,6 +41,29 @@ export class ReportNotifications {
   }
   rules(owner: string) { return this.data.rules.filter(rule => rule.owner === owner); }
   records(owner: string) { return this.data.records.filter(record => record.owner === owner); }
+  allRecords() { return this.data.records; }
+  retryPolicy(owner: string): RetryPolicy { return this.data.retryPolicies?.[owner] ?? { enabled: true, intervalSeconds: 30, maxRetries: 3 }; }
+  setRetryPolicy(owner: string, value: RetryPolicy) {
+    const policy = retryPolicySchema.parse(value); (this.data.retryPolicies ??= {})[owner] = policy; this.save(); return policy;
+  }
+  progress(owner: string, alertId: string, now = Date.now()) {
+    const records = this.records(owner).filter(record => record.alertId === alertId);
+    const last = records[0], policy = this.retryPolicy(owner);
+    const used = records.filter(record => record.trigger === "auto_retry").length;
+    const state = !last ? "idle" : last.requiresManual ? "manual_required" : last.status === "simulated" || last.duplicateOf ? "succeeded" :
+      last.status === "skipped" ? "skipped" : !policy.enabled ? "paused" : used >= policy.maxRetries ? "exhausted" : "waiting";
+    const nextAt = state === "waiting" ? new Date(Date.parse(last.time) + policy.intervalSeconds * 1000).toISOString() : null;
+    return { state, used, ...policy, nextAt, due: nextAt !== null && Date.parse(nextAt) <= now, lastRecordId: last?.id };
+  }
+  blockRetry(owner: string, alertId: string, reason: string) {
+    const parent = this.records(owner).find(record => record.alertId === alertId);
+    if (!parent) return;
+    const record: SendRecord = { ...parent, id: randomUUID(), key: "blocked:" + parent.id, parentId: parent.id,
+      trigger: "auto_retry", status: "skipped", requiresManual: true, reason, time: new Date().toISOString(), attempt: (parent.attempt ?? 1) + 1 };
+    this.data.records.unshift(record);
+    try { this.save(); } catch (error) { this.data.records = this.data.records.filter(item => item !== record); throw error; }
+    return record;
+  }
   simulation(owner: string) { return this.data.simulation?.[owner] ?? "success"; }
   setSimulation(owner: string, mode: "success" | "fail_once" | "always_fail") {
     (this.data.simulation ??= {})[owner] = mode; this.save(); return mode;
@@ -79,13 +105,13 @@ export class ReportNotifications {
     if (sent) return { ...sent, reason: "该报告已有相同收件人的模拟发送记录，自动触发已去重" };
     return this.send(owner, alert, "auto:" + alert.id, preview.previewHash, "automatic").record;
   }
-  retry(owner: string, alert: Alert, recordId: string, key: string) {
+  retry(owner: string, alert: Alert, recordId: string, key: string, trigger: "retry" | "auto_retry" = "retry") {
     const parent = this.records(owner).find(record => record.id === recordId && record.alertId === alert.id);
     if (!parent) return undefined;
     if (parent.status !== "failed") throw new NotificationConflict("仅失败记录可以重试；跳过记录请重新预览后补发");
-    return this.send(owner, alert, key, parent.previewHash ?? "", "retry", parent.id);
+    return this.send(owner, alert, key, parent.previewHash ?? "", trigger, parent.id);
   }
-  send(owner: string, alert: Alert, key: string, previewHash: string, trigger: "automatic" | "manual" | "retry" = "manual", parentId?: string) {
+  send(owner: string, alert: Alert, key: string, previewHash: string, trigger: "automatic" | "manual" | "retry" | "auto_retry" = "manual", parentId?: string) {
     const existing = this.records(owner).find(record => record.key === key);
     if (existing) {
       if (existing.alertId !== alert.id || existing.parentId !== parentId) throw new NotificationConflict("同一请求标识不能用于不同告警或重试");
