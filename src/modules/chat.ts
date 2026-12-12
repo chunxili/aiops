@@ -108,13 +108,27 @@ export class PlatformChat {
         if (!identity.modulePermissions.includes("AIOps")) throw new ModuleError("没有调查权限", 403);
         const service = this.investigations ??= new OperationsService(undefined, this.model);
         const runs = [];
+        const incident = !["database", "change_review", "noise"].includes(investigationScenario);
         for (const account of scope) {
           await emit("plan_start", { account, label: "共享 Agent 动态调查 · " + investigationScenario });
-          const run = await service.execute(identity, investigationScenario, "chat", account, message, { executionKey: JSON.stringify([identity.userId, input.conversation_id, input.request_id, account]), clusterName: context.cluster, signal: options.signal, onEvent: event => { void emit("investigation", { account, label: event.detail, step: event.step, status: event.status }).catch(() => {}); } });
+          const target = incident ? this.store.clusterItems().find(cluster => cluster.account === account && (!context.cluster || [cluster.name,cluster.id].includes(context.cluster))) : undefined;
+          if (incident && !target) throw new ModuleError("当前账号没有匹配的目标集群，请明确账号和集群范围",422);
+          const run = await service.execute(identity, investigationScenario, "chat", account, message, { executionKey: JSON.stringify([identity.userId, input.conversation_id, input.request_id, account]), clusterName: target?.name, workload: context.workload, namespace: context.namespace, pod: context.pod, signal: options.signal, onEvent: event => { void emit("investigation", { account, label: event.detail, step: event.step, status: event.status }).catch(() => {}); } });
           if (run.status !== "completed" || !run.result) throw new ModuleError("共享调查失败，请查看任务轨迹；未生成成功结论", 502);
           runs.push(run);
         }
         context.investigationScenario = investigationScenario;
+        if (incident) {
+          // Keep only resource identifiers actually returned by the scoped tools.
+          const data = runs.flatMap(run => run.result!.tool_calls.filter(call => call.name === "query_cluster_status").map(call => call.result.data));
+          const pods = data.flatMap(item => Array.isArray(item.pods) ? item.pods as Record<string,unknown>[] : []);
+          const common = (field: string) => { const values = [...new Set(pods.map(pod => pod[field]).filter((value): value is string => typeof value === "string" && Boolean(value)))]; return values.length === 1 ? values[0] : undefined; };
+          context.workload = common("workload"); context.namespace = common("namespace");
+          const clusters = [...new Set(data.flatMap(item => Array.isArray(item.clusters) ? (item.clusters as { name?: string }[]).map(cluster => cluster.name).filter((name): name is string => Boolean(name)) : []))];
+          context.cluster = clusters.length === 1 ? clusters[0] : undefined;
+          context.resourceResolved = clusters.length > 0; context.topics = ["eks"];
+          await emit("context", { context, label: "调查证据已定位资源，后续日志查询将沿用当前范围" });
+        }
         session.pending = undefined; session.context = context; session.scope = scope; session.message = message;
         result = { mode: "mock", conversation_id: input.conversation_id, accounts: scope, context, answer: runs.map(run => run.account + "\n" + run.result!.answer).join("\n\n"), tool_calls: runs.flatMap(run => run.result!.tool_calls), investigations: runs.map(run => ({ id: run.id, account: run.account, report: run.result!.rca_report, ...run.result!.investigation })) };
       }

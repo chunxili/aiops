@@ -113,6 +113,35 @@ it("retains per-user feedback, evaluation and SQL-aggregated governance across s
   expect(await restored.governance(user.userId)).toMatchObject({turns:1,unhelpful:1});expect((await restored.evaluation(user.userId)).report.passed).toBe(9);
   expect(await restored.evaluation("other")).toBeNull();await expect(restored.feedback("other","feedback","r1","helpful")).rejects.toThrow("不属于");
 });
+it("continues logs after multi-account diagnosis using scoped evidence resources across restart",async()=>{
+  const input={channel:"platform" as const,message:"两个账号 OOM 根因分析",conversation_id:"diagnosis-followup",request_id:"r1"};
+  const initial=new PlatformChat(new ModuleStore(),()=>new MockModelClient());
+  const result=await initial.chat(input,user) as any;
+  expect(result.context).toMatchObject({workload:"render-worker",namespace:"render",resourceResolved:true});
+  expect(result.context.cluster).toBeUndefined();
+  expect(result.investigations.map((item:any)=>item.account).sort()).toEqual(["wallpaper-prd","wallpaper-stg"]);
+  const clusters=result.tool_calls.filter((call:any)=>call.name==="query_cluster_status");
+  expect(clusters.map((call:any)=>call.result.data.clusters[0].name).sort()).toEqual(["render-prd","render-stg"]);
+  const restarted=new PlatformChat(new ModuleStore(),()=>new MockModelClient());
+  const follow=await restarted.chat({...input,message:"继续查日志 最近30分钟",request_id:"r2"},user) as any;
+  expect(follow.needs_clarification).not.toBe(true);expect(follow.context.logMinutes).toBe(30);
+  const snapshots=follow.tool_calls.find((call:any)=>call.name==="query_logs").result.data.snapshots;
+  expect(snapshots).toHaveLength(2);
+  expect(snapshots.every((snapshot:any)=>snapshot.items.length>0&&snapshot.items.every((row:any)=>row.workload==="render-worker"&&row.namespace==="render"&&row.account===snapshot.queryAccount))).toBe(true);
+  const restricted={...user,modulePermissions:user.modulePermissions.filter(p=>p!=="Log")};
+  await expect(restarted.chat({...input,message:"继续查日志",request_id:"r3"},restricted)).rejects.toThrow("权限");
+});
+it("keeps explicit workload and cluster during diagnosis and subsequent log queries",async()=>{
+  const chat=new PlatformChat(new ModuleStore(),()=>new MockModelClient());
+  const body={channel:"platform" as const,message:"prd render-api OOM 根因分析",conversation_id:"api-oom",request_id:"r1"};
+  const result=await chat.chat(body,user) as any;
+  expect(result.context).toMatchObject({cluster:"render-prd",workload:"render-api"});
+  const pods=result.tool_calls.find((call:any)=>call.name==="query_cluster_status").result.data.pods;
+  expect(pods.every((pod:any)=>pod.workload==="render-api"&&pod.cluster==="render-prd")).toBe(true);
+  const follow=await chat.chat({...body,message:"继续查日志",request_id:"r2"},user) as any;
+  expect(follow.needs_clarification).not.toBe(true);expect(follow.context.workload).toBe("render-api");
+  expect(follow.tool_calls[0].result.data.snapshots[0].items.every((row:any)=>row.workload==="render-api")).toBe(true);
+});
 it("removes the extra menu, redirects old run links, and secures governance endpoints",async()=>{
   const server=createApp().listen(0);const address=server.address();if(!address||typeof address==="string")throw new Error("port");const base="http://127.0.0.1:"+address.port;
   try {

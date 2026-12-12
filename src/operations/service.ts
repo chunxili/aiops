@@ -14,6 +14,7 @@ export type Scenario = "capacity" | "healthy" | "missing" | "tool_failure" | "oo
 export type RunEvent = { time: string; step: string; status: string; durationMs?: number; detail: string };
 export type Run = {
   clusterName?: string;
+  workload?: string; namespace?: string; pod?: string;
   incidentId?: string; executionKey?: string;
   alertState?: { status: "firing" | "acknowledged" | "resolved"; history: { status: string; actor: string; reason: string; time: string }[] };
   id: string; owner: string; source: "chat" | "alert"; scenario: Scenario; account: string;
@@ -45,13 +46,14 @@ class TracedRegistry extends ToolRegistry {
   }
 }
 
-export function scenarioTools(scenario: Scenario, account: string, clusterName = "render-cluster"): ToolDefinition[] {
+export function scenarioTools(scenario: Scenario, account: string, clusterName = "render-cluster", resource?: { workload?: string; namespace?: string; pod?: string }): ToolDefinition[] {
   const collectedAt = new Date().toISOString();
   const workload = ["oom", "crashloop", "release_change"].includes(scenario);
   const pending = scenario === "healthy" || workload ? 0 : 1;
-  const scope = { cluster: clusterName, namespace: "render", workload: "render-worker" };
+  const name = resource?.workload ?? "render-worker";
+  const scope = { cluster: clusterName, namespace: resource?.namespace ?? "render", workload: name };
   const timestamp = (minutes: number) => new Date(Date.parse(collectedAt) - minutes * 60_000).toISOString();
-  const pods = workload ? [{ ...scope, name: "render-worker-7bd-abc", container: "worker", image: "render-worker:v2",
+  const pods = workload ? [{ ...scope, name: resource?.pod ?? name + "-7bd-abc", container: "worker", image: name + ":v2",
     state: "CrashLoopBackOff", lastTerminationReason: scenario === "oom" ? "OOMKilled" : "Error",
     exitCode: scenario === "oom" ? 137 : 1, restartCount: 5, firstFailureAt: timestamp(5) }] : [];
   const definitions: { name: string; category: "EKS" | "Log" | "Alert"; data: Record<string, unknown> }[] = [
@@ -65,11 +67,11 @@ export function scenarioTools(scenario: Scenario, account: string, clusterName =
       pod: pods[0].name, container: "worker", timestamp: timestamp(4), level: "ERROR",
       message: "Startup failed: required RENDER_ENDPOINT configuration is missing" }] : [] } },
     ...(workload ? [{ name: "query_release_changes", category: "EKS" as const, data: { changes: scenario === "release_change" ? [{
-      ...scope, fromImage: "render-worker:v1", toImage: "render-worker:v2", deployedAt: timestamp(8),
+      ...scope, fromImage: name + ":v1", toImage: name + ":v2", deployedAt: timestamp(8),
       configDiff: { RENDER_ENDPOINT: { before: "http://render.internal", after: null } },
     }] : [] } }] : []),
   ];
-  if (scenario === "oom") definitions.push({ name: "query_memory_metrics", category: "EKS", data: { ...scope, peakMiB: 512, limitMiB: 512, observation: "render-worker 内存峰值 512 MiB，容器限制 512 MiB；节点压力尚未核对" } });
+  if (scenario === "oom") definitions.push({ name: "query_memory_metrics", category: "EKS", data: { ...scope, peakMiB: 512, limitMiB: 512, observation: name + " 内存峰值 512 MiB，容器限制 512 MiB；节点压力尚未核对" } });
   const specialized = {
     database: [
       { name: "query_database_health", category: "Resource", data: { database: "render-db", observation: "render-db 连接使用率 91%，CPU 82%，存储剩余 18%（模拟采样）" } },
@@ -179,7 +181,7 @@ export class OperationsService {
     if (!run) return undefined;
     run.feedback = value; run.feedbackReason = reason; this.save(); return run;
   }
-  async execute(user: UserIdentity, scenario: Scenario, source: "chat" | "alert", account: string, message: string, options?: { incidentId?: string; executionKey?: string; clusterName?: string; signal?: AbortSignal; onEvent?: (event: RunEvent) => void }) {
+  async execute(user: UserIdentity, scenario: Scenario, source: "chat" | "alert", account: string, message: string, options?: { incidentId?: string; executionKey?: string; clusterName?: string; workload?: string; namespace?: string; pod?: string; signal?: AbortSignal; onEvent?: (event: RunEvent) => void }) {
     const kind: InvestigationKind = scenario === "database" || scenario === "change_review" || scenario === "noise" ? scenario : "incident";
     const required = kind === "incident" ? ["AIOps", "Alert", "EKS", "Log"] : kind === "database" ? ["AIOps", "Resource"] : kind === "noise" ? ["AIOps", "Alert"] : ["AIOps"];
     if (!required.every(p => user.modulePermissions.includes(p))) throw new InvestigationConflict("没有调查领域权限");
@@ -187,7 +189,7 @@ export class OperationsService {
     if (options?.executionKey) {
       const existing = this.list(user.userId).find(run => run.executionKey === options.executionKey);
       if (existing) {
-        if (existing.incidentId !== options.incidentId || existing.account !== account || existing.clusterName !== options.clusterName) throw new InvestigationConflict("请求标识已用于另一个告警或集群");
+        if (existing.incidentId !== options.incidentId || existing.account !== account || existing.clusterName !== options.clusterName || existing.workload !== options.workload || existing.namespace !== options.namespace || existing.pod !== options.pod) throw new InvestigationConflict("请求标识已用于另一个告警或集群资源");
         return existing;
       }
     }
@@ -197,11 +199,12 @@ export class OperationsService {
       startedAt: new Date().toISOString(), events: [], tokens: null, cost: null, mode: "mock",
       incidentId: options?.incidentId, executionKey: options?.executionKey,
       clusterName: options?.clusterName,
+      workload: options?.workload, namespace: options?.namespace, pod: options?.pod,
       alertState: options?.incidentId ? this.get(user.userId, options.incidentId)?.alertState : undefined,
     };
     this.runs.unshift(run); this.save();
     const record = (event: RunEvent) => { run.events.push(event); this.save(); options?.onEvent?.(event); };
-    const registry = new TracedRegistry(scenarioTools(scenario, account, options?.clusterName), user.modulePermissions, record);
+    const registry = new TracedRegistry(scenarioTools(scenario, account, options?.clusterName, options), user.modulePermissions, record);
     try {
       record({ time: new Date().toISOString(), step: "shared-agent", status: "running", detail: "聊天与告警共用 LangGraph Agent" });
       run.result = await investigate(message, registry, this.model(), { kind, signal: options?.signal, onEvent: e => { if (!["query_"].some(prefix => e.step.startsWith(prefix))) record(e); } });
