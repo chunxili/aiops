@@ -1,13 +1,13 @@
 const { el, labels, api, report } = window.AlertUI;
 const $ = id => document.getElementById(id);
-let alerts = [], selected;
+let alerts = [], selected = new URLSearchParams(location.search).get('alert') || undefined;
 let mutating = false;
 const stateLabel = value => ({ firing: '活跃', acknowledged: '已确认', resolved: '人工标记恢复' }[value] || value);
 function detail(id) {
   const alert = alerts.find(item => item.id === id); if (!alert) return;
   selected = id;
   const host = $('detail'); host.replaceChildren(el('h2', alert.title));
-  host.append(el('p', alert.account + ' / render-cluster / render-worker · ' + stateLabel(alert.state) + ' · 模拟数据'));
+  host.append(el('p', alert.account + ' / ' + alert.cluster + ' / render-worker · ' + stateLabel(alert.state) + ' · 模拟数据'));
   host.append(el('p', '报告发送：' + notificationLabel(alert.notification) + ' · ' + alert.notification.reason));
   host.append(el('p', retryLabel(alert.retryProgress)));
   const actions = el('div', null, 'actions');

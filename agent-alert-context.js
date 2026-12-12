@@ -33,7 +33,7 @@
     }
     const banner = el('div', null, 'trace');
     const back = el('a', '← 返回告警中心'); back.href = '/alert-center';
-    banner.append(back, el('h2', alert.title), el('p', alert.account + ' / render-cluster / render-worker'),
+    banner.append(back, el('h2', alert.title), el('p', alert.account + ' / ' + alert.cluster + ' / render-worker'),
       el('small', '模拟证据快照 · 与告警中心相同的报告 · 追问历史由后端保存'));
     const expand = el('details', null, 'alert-chat-report');
     expand.open = !alert.followUps.length;

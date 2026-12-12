@@ -36,6 +36,7 @@ export function alertDetail(run: Run) {
     id: run.id, title: scenario?.title ?? "模拟告警", severity: scenario?.severity ?? "warning",
     account: run.account, scenario: run.scenario, state: run.alertState?.status ?? "firing", mode: "mock", startedAt: run.startedAt,
     incidentId: run.incidentId ?? run.id, handlingHistory: run.alertState?.history ?? [],
+    cluster: run.clusterName ?? "render-cluster",
     rcaStatus: run.result?.rca_report?.status ?? (run.status === "running" ? "running" : "failed"), report: run.result?.rca_report,
     error: run.error, followUps: run.followUps ?? [],
     notification: run.notification ?? { status: run.status === "completed" ? "pending" : "not_ready", reason: run.status === "completed" ? "等待自动模拟发送" : "RCA 尚未完成或失败，不自动发送" },

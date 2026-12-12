@@ -98,7 +98,7 @@ export function registerAlertCenter(app: express.Express, service: OperationsSer
       if (!original || original.source !== "alert") { res.sendStatus(404); return; }
       if (original.alertState?.status === "resolved") throw new InvestigationConflict("已恢复告警请先重新打开，再发起调查");
       const input = z.object({ key: z.string().trim().min(1).max(100).optional() }).strict().parse(req.body);
-      const run = await service.execute(res.locals.user, original.scenario, "alert", original.account, "重新调查模拟告警", { incidentId: original.incidentId ?? original.id, executionKey: input.key });
+      const run = await service.execute(res.locals.user, original.scenario, "alert", original.account, "重新调查模拟告警", { incidentId: original.incidentId ?? original.id, executionKey: input.key, clusterName: original.clusterName });
       res.status(run.status === "running" ? 202 : 201).json(detail(run));
     } catch (error) {
       if (error instanceof InvestigationConflict) { res.status(409).json({ detail: error.message }); return; } next(error);

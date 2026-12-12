@@ -15,6 +15,7 @@ import { toolDefinitions } from "../tools/definitions.js";
 import { registerOperations } from "../operations/routes.js";
 import { registerAlertCenter } from "../operations/alertRoutes.js";
 import { OperationsService } from "../operations/service.js";
+import { registerModules } from "../modules/routes.js";
 
 export function createApp() {
   const app = express();
@@ -23,6 +24,7 @@ export function createApp() {
   const operations = new OperationsService();
   registerOperations(app, operations);
   registerAlertCenter(app, operations);
+  registerModules(app, operations);
   const liveAws = process.env.AIOPS_AWS_MODE === "assume-role";
   if (liveAws && process.env.AIOPS_TRUST_KEYCLOAK_PROXY !== "true") {
     throw new Error("Live AWS mode requires AIOPS_TRUST_KEYCLOAK_PROXY=true.");

@@ -12,6 +12,7 @@ import type { ChatResponse, ToolResult } from "../schemas/agent.js";
 export type Scenario = "capacity" | "healthy" | "missing" | "tool_failure" | "oom" | "crashloop" | "release_change";
 export type RunEvent = { time: string; step: string; status: string; durationMs?: number; detail: string };
 export type Run = {
+  clusterName?: string;
   incidentId?: string; executionKey?: string;
   alertState?: { status: "firing" | "acknowledged" | "resolved"; history: { status: string; actor: string; reason: string; time: string }[] };
   id: string; owner: string; source: "chat" | "alert"; scenario: Scenario; account: string;
@@ -41,11 +42,11 @@ class TracedRegistry extends ToolRegistry {
   }
 }
 
-export function scenarioTools(scenario: Scenario, account: string): ToolDefinition[] {
+export function scenarioTools(scenario: Scenario, account: string, clusterName = "render-cluster"): ToolDefinition[] {
   const collectedAt = new Date().toISOString();
   const workload = ["oom", "crashloop", "release_change"].includes(scenario);
   const pending = scenario === "healthy" || workload ? 0 : 1;
-  const scope = { cluster: "render-cluster", namespace: "render", workload: "render-worker" };
+  const scope = { cluster: clusterName, namespace: "render", workload: "render-worker" };
   const timestamp = (minutes: number) => new Date(Date.parse(collectedAt) - minutes * 60_000).toISOString();
   const pods = workload ? [{ ...scope, name: "render-worker-7bd-abc", container: "worker", image: "render-worker:v2",
     state: "CrashLoopBackOff", lastTerminationReason: scenario === "oom" ? "OOMKilled" : "Error",
@@ -53,9 +54,9 @@ export function scenarioTools(scenario: Scenario, account: string): ToolDefiniti
   const definitions: { name: string; category: "EKS" | "Log" | "Alert"; data: Record<string, unknown> }[] = [
     { name: "query_alerts", category: "Alert", data: { alerts: scenario === "healthy" ? [] : [{ name: workload ? scenario : "PendingPod", severity: "warning" }] } },
     { name: "query_cluster_status", category: "EKS", data: {
-      clusters: [{ name: "render-cluster", pods_pending: pending }],
+      clusters: [{ name: clusterName, pods_pending: pending }],
       pods,
-      events: scenario === "missing" || workload ? [] : [{ cluster: "render-cluster", reason: "FailedScheduling", message: "Insufficient cpu" }],
+      events: scenario === "missing" || workload ? [] : [{ cluster: clusterName, reason: "FailedScheduling", message: "Insufficient cpu" }],
     } },
     { name: "query_logs", category: "Log", data: { events: workload && scenario !== "oom" ? [{ ...scope,
       pod: pods[0].name, container: "worker", timestamp: timestamp(4), level: "ERROR",
@@ -158,11 +159,11 @@ export class OperationsService {
     if (!run) return undefined;
     run.feedback = value; this.save(); return run;
   }
-  async execute(user: UserIdentity, scenario: Scenario, source: "chat" | "alert", account: string, message: string, options?: { incidentId: string; executionKey?: string }) {
+  async execute(user: UserIdentity, scenario: Scenario, source: "chat" | "alert", account: string, message: string, options?: { incidentId?: string; executionKey?: string; clusterName?: string }) {
     if (options?.executionKey) {
       const existing = this.list(user.userId).find(run => run.executionKey === options.executionKey);
       if (existing) {
-        if (existing.incidentId !== options.incidentId) throw new InvestigationConflict("请求标识已用于另一个告警");
+        if (existing.incidentId !== options.incidentId || existing.account !== account || existing.clusterName !== options.clusterName) throw new InvestigationConflict("请求标识已用于另一个告警或集群");
         return existing;
       }
     }
@@ -171,11 +172,12 @@ export class OperationsService {
       id: randomUUID(), owner: user.userId, source, scenario, account, status: "running",
       startedAt: new Date().toISOString(), events: [], tokens: null, cost: null, mode: "mock",
       incidentId: options?.incidentId, executionKey: options?.executionKey,
-      alertState: options ? this.get(user.userId, options.incidentId)?.alertState : undefined,
+      clusterName: options?.clusterName,
+      alertState: options?.incidentId ? this.get(user.userId, options.incidentId)?.alertState : undefined,
     };
     this.runs.unshift(run); this.save();
     const record = (event: RunEvent) => { run.events.push(event); this.save(); };
-    const registry = new TracedRegistry(scenarioTools(scenario, account), user.modulePermissions, record);
+    const registry = new TracedRegistry(scenarioTools(scenario, account, options?.clusterName), user.modulePermissions, record);
     try {
       record({ time: new Date().toISOString(), step: "shared-agent", status: "running", detail: "聊天与告警共用 LangGraph Agent" });
       const orchestrator = new AgentOrchestrator(new MockModelClient(), registry);
