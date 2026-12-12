@@ -34,7 +34,7 @@
   }
   function profile(data) {
     const host = document.querySelector('.profile'); host.replaceChildren();
-    const label = document.createElement('div'); label.textContent = data.user.name + ' · 个人历史 / 后端保存'; host.append(label);
+    const label = document.createElement('div'); label.textContent = data.user.name + ' · 个人历史 / PostgreSQL 保存'; host.append(label);
     if (data.demo) {
       const select = document.createElement('select'); select.setAttribute('aria-label', '演示用户');
       for (const id of ['local-user', 'demo-alice', 'demo-bob']) { const option = document.createElement('option'); option.value = id; option.textContent = id + '（模拟身份）'; option.selected = id === data.user.id; select.append(option); }

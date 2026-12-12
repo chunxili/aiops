@@ -52,7 +52,8 @@
     for (const call of data.tool_calls || []) {
       const rows = (call.result.data.snapshots || []).flatMap(snapshot => snapshot.items.map(item => ({ account: snapshot.queryAccount, ...item })));
       if (rows.length) {
-        const columns = Object.keys(rows[0]).filter(key => !Array.isArray(rows[0][key]) && typeof rows[0][key] !== 'object').slice(0, 9);
+        const order = ['account','id','name','region','status','cluster','namespace','pod','workload','service','current','previous','delta','changePercent','amount','currency','timestamp','level','message'];
+        const columns = Object.keys(rows[0]).filter(key => !Array.isArray(rows[0][key]) && typeof rows[0][key] !== 'object').sort((a,b) => (order.indexOf(a) + 1 || 999) - (order.indexOf(b) + 1 || 999)).slice(0, 9);
         const table = document.createElement('div'); table.className = 'table';
         table.innerHTML = '<strong>' + esc(call.result.summary) + '</strong><table><thead><tr>' + columns.map(key => '<th>' + esc(key) + '</th>').join('') + '</tr></thead><tbody>' + rows.map(row => '<tr>' + columns.map(key => '<td>' + esc(row[key] ?? '—') + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
         host.append(table);

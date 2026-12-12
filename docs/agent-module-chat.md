@@ -57,13 +57,13 @@ SSE 按实际执行顺序返回 `account → authorization → plan_start → pl
 
 ## 持久化个人工作空间
 
-当前前端使用后端 `WorkspaceStore` 保存项目、个人对话、消息、工具证据、执行轨迹、待澄清问题、结构化上下文、请求回放与最近选中的对话。默认路径为 `.agent-workspace.json`，可用 `AGENT_WORKSPACE_DATA_FILE` 配置；数据文件已加入 gitignore。保存通过临时文件加原子重命名完成；写入失败回滚内存，损坏文件不会被空白工作空间覆盖。
+当前前端使用 PostgreSQL `WorkspaceStore` 保存项目、个人对话、消息、工具证据、执行轨迹、待澄清问题、结构化上下文、请求回放与最近选中的对话。不再读写 `.agent-workspace.json` 作为运行存储；只有显式迁移命令读取旧文件，且不会修改它。数据库连接失败时明确报错，不回退到文件或内存。
 
 ```mermaid
 flowchart LR
   UI[Agent Chat 个人历史 / 项目] --> ID[受信网关用户身份 / 本地演示身份]
   ID --> API[用户隔离的 workspace API]
-  API --> Store[WorkspaceStore 原子持久化]
+  API --> Store[WorkspaceStore PostgreSQL 事务 / RLS]
   Chat[统一聊天入口] --> Store
   Store --> Context[恢复账号 / 资源 / 时间 / 澄清状态]
   Context --> Chat
@@ -82,8 +82,31 @@ flowchart LR
 
 每次读写均从服务端身份取得 owner，不接受客户端提供 owner 或伪造助手消息；跨用户读取、移动、改名、删除均返回 404。每轮工具权限仍重新检查，历史中已无权限的分析证据会隐藏，审批卡片读取模块存储中的最新变更状态。已完成请求可在重启后幂等回放，不重复追加消息或创建变更；中断的请求编号不可改成另一个问题继续使用。
 
-流式过程周期性保存部分文字、证据和轨迹。重启时将遗留 running 记录标为 interrupted，已保存部分结果可见，不会自动执行或假装分析完成；继续追问沿用最后一次已完成的上下文。每会话演示上限为 1000 轮，达到上限应新建会话，不会静默删除旧历史。
+流式过程周期性保存部分文字、证据和轨迹。running 记录使用 30 秒数据库租约，每 10 秒心跳续期，工具进度也会续期；过期后标为 interrupted，已保存部分结果可见，不会自动执行或假装分析完成。第二个实例启动不会中断其他活跃实例；进程强制退出后，最多等原租约到期再继续同一会话。完成结果与最新上下文在同一个事务提交，旧 worker 或过期租约不能覆盖新结果。每会话演示上限为 1000 轮，达到上限应新建会话，不会静默删除旧历史。
 
 开启 `NAVIGATION_DEMO=true` 且非 production、非受信网关模式时，个人栏提供 local-user / demo-alice / demo-bob 模拟切换。演示 Cookie 为 HttpOnly、SameSite=Strict，仅用于本地验证隔离，不能作为生产认证。真实 Keycloak 接入沿用 `AIOPS_TRUST_KEYCLOAK_PROXY=true`；网关须校验登录并覆盖身份头，阻止用户绕过网关直连。
 
-当前文件存储面向单进程本地演示，服务重启需保留原文件或持久卷。生产多实例应换成数据库事务、分页查询、备份及保留策略；账号级授权、独立审批人和真实 AWS provider 仍由宿主平台接入。
+### PostgreSQL 运行与迁移
+
+配置 `DATABASE_URL`（凭据仅放在环境变量或受保护的本地配置中）和 `AGENT_DATABASE_SCHEMA`（默认 `aiops_agent`）。启动等待数据库连通与版本化建表成功后才监听网页端口。连接池负责连接复用；事务内通过 `SET LOCAL` 设置 owner，释放连接不会把上个用户身份带到下个请求。
+
+表包括 `workspace_projects`、`workspace_conversations`、`workspace_turns`、`workspace_preferences`、`workspace_deleted`，以及迁移版本／导入校验记录。用户表启用并强制行级隔离；主键和关联外键同时包含 owner。应用数据库角色应为非超级用户、没有 BYPASSRLS，需有专用 schema 的建表权限。数据库唯一索引限制同一会话只有一个 running 请求；行锁和事务防止请求、项目或上下文更新相互覆盖。
+
+本地演示使用已安装的 PostgreSQL 程序，不修改已有服务或数据库：
+
+```powershell
+npm install
+npm run db:local
+npm run build
+# 如有旧文件：停止旧版服务后迁移
+npm run migrate:workspace -- .agent-workspace.json
+npm run start:postgres
+```
+
+`db:local` 仅监听 `127.0.0.1:55432`，使用独立 `.local-postgres` 数据目录和非超级用户应用角色，随机凭据写到已忽略的 `.env.postgres.local`。Windows 默认程序路径为 `C:/Program Files/PostgreSQL/16/bin`，可用 `PG_BIN` 指定其他版本路径；其他系统默认从 PATH 查找。演示数据库与真实 AWS／本地大模型接入互相独立，默认数据和模型仍是 mock。
+
+迁移是显式整批事务：校验文件格式，按 owner 导入项目、会话、消息、上下文、选择状态、删除标记，保留原 ID；旧 running 记录标记中断。SHA-256 校验使相同文件重复导入不重复创建，任何标识冲突或损坏都会回滚全批，不覆盖现有库或源文件。外部数据库可直接设置环境变量后运行 `npm run migrate:workspace -- <旧文件>`；未设置连接时才读取本地演示配置。迁移后请保留源文件备份，不能让旧服务继续往旧文件写新对话。
+
+`npm test` 使用真实 PostgreSQL，每个测试文件创建独立随机 schema，结束后清理；不会清空应用 schema。可设置专用 `TEST_DATABASE_URL`，否则读取本地演示连接；不自动使用可能指向生产的 `DATABASE_URL`。测试角色必须是非超级用户，以实际验证 RLS，不使用 pg-mem 或内存替身。
+
+本次仅迁移 Agent Chat 工作空间。告警、通知、模拟云资源等模块的原存储不变；整个平台生产多实例仍需分别评估。生产还应配置数据库 TLS、备份、保留策略和大历史分页；账号级授权、独立审批人和真实 AWS provider 仍由宿主平台接入。

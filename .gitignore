@@ -14,3 +14,4 @@ build/
 .operations-runs.json*
 .platform-modules.json*
 .agent-workspace.json*
+.local-postgres/

@@ -30,11 +30,16 @@ export class PlatformChat {
   constructor(private store: ModuleStore, private model: () => ModelClient = getModelClient, readonly workspace = new WorkspaceStore()) {}
   isActive(owner: string, id: string) { return this.active.has(JSON.stringify([owner, id])); }
   async chat(input: Input, identity: UserIdentity, options: ChatStreamOptions = {}) {
+    const leaseController = new AbortController();
+    options = { ...options, signal: options.signal ? AbortSignal.any([options.signal, leaseController.signal]) : leaseController.signal };
+    let heartbeat: NodeJS.Timeout | undefined;
+    let eventQueue = Promise.resolve();
     const trace: ChatEvent[] = [];
     const progress: Record<string, any> = { answer: "", tool_calls: [], trace };
     let tracking = false, checkpoint = 0;
     let seq = 0, streamedAnswer = false;
-    const emit = async (type: string, data: Record<string, unknown> = {}) => {
+    const emit = (type: string, data: Record<string, unknown> = {}) => {
+      const operation = eventQueue.then(async () => {
       options.signal?.throwIfAborted();
       const event: ChatEvent = { ...data, type, seq: ++seq, time: new Date().toISOString() };
       if (!["delta", "done"].includes(type)) { const { result: _result, ...metadata } = event; trace.push(metadata); }
@@ -44,8 +49,11 @@ export class PlatformChat {
         if (!call) { call = { name: data.tool, result: { tool: data.tool, category: domains.find(domain => domain.name === data.tool)?.category, readonly: true, summary: data.tool, data: { snapshots: [] } } }; progress.tool_calls.push(call); }
         call.result.data.snapshots.push(data.result);
       }
-      if (tracking && (type !== "delta" || Date.now() - checkpoint > 200)) { this.workspace.progress(identity.userId, input.conversation_id, input.request_id, progress); checkpoint = Date.now(); }
+      if (tracking && (type !== "delta" || Date.now() - checkpoint > 200)) { await this.workspace.progress(identity.userId, input.conversation_id, input.request_id, progress); checkpoint = Date.now(); }
       await options.onEvent?.(event);
+      });
+      eventQueue = operation.catch(error => { leaseController.abort(error); });
+      return operation;
     };
     const output = async (answer: string, mock = true) => {
       await emit("answer_start", { mode: mock ? "mock-chunks" : "buffered", label: mock ? "模拟结论分段输出" : "模型完整回答分段传输" });
@@ -62,8 +70,10 @@ export class PlatformChat {
     };
     const key = JSON.stringify([identity.userId, input.conversation_id]);
     if (this.active.has(key)) throw new ModuleError("当前会话正在处理，请稍后重试", 409);
-    this.workspace.ensure(identity.userId, input.conversation_id, input.message);
-    const session: Session = this.workspace.session(identity.userId, input.conversation_id);
+    this.active.add(key);
+    try {
+    await this.workspace.ensure(identity.userId, input.conversation_id, input.message);
+    const session: Session = await this.workspace.session(identity.userId, input.conversation_id);
     const encoded = JSON.stringify(input), previous = session.replay.get(input.request_id);
     if (previous) {
       if (previous.input !== encoded) throw new ModuleError("请求编号已用于其他问题", 409);
@@ -75,9 +85,9 @@ export class PlatformChat {
       await emit("done", { result: replayed });
       return replayed;
     }
-    this.active.add(key);
     try {
-      this.workspace.start(identity.userId, input.conversation_id, input.request_id, encoded, input.message); tracking = true;
+      Object.assign(session, await this.workspace.start(identity.userId, input.conversation_id, input.request_id, encoded, input.message)); tracking = true;
+      heartbeat = setInterval(() => { this.workspace.heartbeat(identity.userId, input.conversation_id, input.request_id).catch(error => leaseController.abort(error)); }, 10000); heartbeat.unref();
       const client = this.model();
       const resolution = resolveChatContext(input.message, session.context, session.pending, input.accounts, this.store);
       const { context, effective: message } = resolution;
@@ -187,11 +197,12 @@ export class PlatformChat {
       if (!streamedAnswer) await output(response.answer);
       response.trace = trace;
       const { replay: _replay, ...saved } = session;
-      this.workspace.finish(identity.userId, input.conversation_id, input.request_id, saved, response); tracking = false;
+      await this.workspace.finish(identity.userId, input.conversation_id, input.request_id, saved, response); tracking = false;
       await emit("done", { result });
       return structuredClone(result);
-    } catch (error) { if (tracking) this.workspace.interrupt(identity.userId, input.conversation_id, input.request_id, progress); throw error; }
-    finally { this.active.delete(key); }
+    } catch (error) { if (tracking) await this.workspace.interrupt(identity.userId, input.conversation_id, input.request_id, progress); throw error; }
+    finally { clearInterval(heartbeat); }
+    } finally { this.active.delete(key); }
   }
   private summarize(calls: ToolCall[]) {
     const lines = ["已完成只读联动查询（假数据；模拟模型总结）。"];

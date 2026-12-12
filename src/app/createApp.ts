@@ -31,6 +31,7 @@ export function createApp() {
   const moduleStore = new ModuleStore();
   registerModules(app, operations, moduleStore);
   const platformChat = new PlatformChat(moduleStore);
+  app.locals.workspace = platformChat.workspace;
   const liveAws = process.env.AIOPS_AWS_MODE === "assume-role";
   if (liveAws && process.env.AIOPS_TRUST_KEYCLOAK_PROXY !== "true") {
     throw new Error("Live AWS mode requires AIOPS_TRUST_KEYCLOAK_PROXY=true.");

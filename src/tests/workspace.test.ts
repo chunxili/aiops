@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { readFileSync, writeFileSync } from "node:fs";
+import { workspaceTransaction } from "../modules/workspaceDatabase.js";
 import { createApp } from "../app/createApp.js";
 import { WorkspaceStore } from "../modules/workspaceStore.js";
 
@@ -67,16 +67,18 @@ it("replays a completed request across restart without duplicate history or chan
   expect((await (await request(root)).json()).chats[0].messages).toHaveLength(2);
   expect((await request("/api/agent/chat", "POST", { ...body, message: "stg 证书" })).status).toBe(409);
 }));
-it("marks a persisted running turn interrupted after restart, keeping partial evidence", () => {
-  const store = new WorkspaceStore(); store.ensure("alice", "crashed", "Crash");
-  store.start("alice", "crashed", "request", "input", "query"); store.progress("alice", "crashed", "request", { answer: "已取得部分证据", tool_calls: [], trace: [{ type: "account" }] });
-  const restored = new WorkspaceStore(), chat = restored.get("alice", "crashed");
-  expect(chat.running).toBe(false); expect(chat.messages[1].platform?.incomplete).toBe(true); expect(chat.messages[1].platform?.answer).toContain("服务已重启");
+it("recovers expired executions without interrupting a live worker, keeping partial evidence", async () => {
+  const store = new WorkspaceStore(); await store.ensure("alice", "crashed", "Crash");
+  await store.start("alice", "crashed", "request", "input", "query"); await store.progress("alice", "crashed", "request", { answer: "已取得部分证据", tool_calls: [], trace: [{ type: "account" }] });
+  const restored = new WorkspaceStore(); expect((await restored.get("alice", "crashed")).running).toBe(true);
+  await workspaceTransaction("alice", client => client.query("UPDATE workspace_turns SET lease_until=now()-interval '1 second' WHERE owner='alice'"));
+  const chat = await restored.get("alice", "crashed");
+  expect(chat.running).toBe(false); expect(chat.messages[1].platform?.incomplete).toBe(true); expect(chat.messages[1].platform?.answer).toContain("租约已过期");
   expect(chat.messages[1].platform?.trace).toHaveLength(1);
 });
-it("does not overwrite corrupted storage and rolls back failed disk writes", () => {
-  const path = process.env.AGENT_WORKSPACE_DATA_FILE!; writeFileSync(path, "invalid-json"); expect(() => new WorkspaceStore()).toThrow(); expect(readFileSync(path, "utf8")).toBe("invalid-json");
-  const blocked = new WorkspaceStore(path + ".missing-parent/workspace.json"); expect(() => blocked.ensure("alice", "no-write", "Test")).toThrow(); expect(blocked.view("alice").chats).toEqual([]);
+it("rolls back failed PostgreSQL transactions without partial changes", async () => {
+  await expect(workspaceTransaction("alice", async client => { await client.query("INSERT INTO workspace_projects(owner,id,title) VALUES('alice','rollback','Must not persist')"); throw new Error("rollback"); })).rejects.toThrow("rollback");
+  expect((await new WorkspaceStore().view("alice")).projects).toEqual([]);
 });
 it("rechecks current module permissions when loading historical evidence", () => fixture(async request => {
   await request("/api/agent/chat", "POST", turn("prd EC2 费用"));

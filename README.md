@@ -895,4 +895,6 @@ AWS 查询默认经固定的 AWS CLI 命令执行。要切换到 MCP，在对应
 
 多轮追问支持沿用账号、集群/工作负载/Pod、命名空间、费用服务和时间范围，例如“继续查日志”“对比上月”。信息不足时先澄清，界面展示当前上下文并提供快捷答复；改查其他模块或取消不会误触发之前的变更。
 
-个人项目、历史、消息和追问上下文已保存到后端，刷新页面或重启服务后可以继续对话。默认文件 `.agent-workspace.json`（`AGENT_WORKSPACE_DATA_FILE` 可配置），每个用户独立读写；本地演示可在个人栏切换 Alice / Bob 验证隔离。旧共享 localStorage 不自动导入。当前采用单进程原子文件存储，生产多实例可替换为数据库。
+个人项目、历史、消息和追问上下文已保存到 PostgreSQL，刷新页面或重启服务后可以继续对话。通过 `DATABASE_URL`、`AGENT_DATABASE_SCHEMA` 配置连接；所有用户数据都按 owner 隔离，数据库同时启用 RLS。个人栏可切换 Alice / Bob 演示隔离，原导航保持不变。
+
+本机已安装 PostgreSQL 时，可执行 `npm run db:local` 启动独立的本地演示实例，然后 `npm run build`、`npm run start:postgres`。如需迁移旧文件，先停止旧版服务，再执行 `npm run migrate:workspace -- .agent-workspace.json`；原文件保留，重复导入幂等，冲突则整批回滚。测试使用真实 PostgreSQL：先运行本地实例，或设置非超级用户的专用 `TEST_DATABASE_URL` 后执行 `npm test`。详细边界见 [PostgreSQL 持久化说明](docs/agent-module-chat.md#postgresql-运行与迁移)。
