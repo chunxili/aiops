@@ -8,6 +8,10 @@ import { NotificationConflict, recipientRuleSchema, ReportNotifications } from "
 
 export function registerAlertCenter(app: express.Express, service: OperationsService,
   notifications = new ReportNotifications(process.env.RCA_NOTIFICATION_DATA_FILE ?? service.storagePath + ".notifications")) {
+  service.onAlertCompleted(run => {
+    const record = notifications.automatic(run.owner, alertDetail(run));
+    return { status: record.status, recordId: record.id, reason: record.reason, updatedAt: record.time };
+  });
   app.get("/alert-center", (_req, res) => res.sendFile(resolve("public/alerts/index.html")));
   app.use("/alert-center/assets", express.static(resolve("public/alerts"), { index: false, dotfiles: "deny" }));
   const router = express.Router();
@@ -54,11 +58,19 @@ export function registerAlertCenter(app: express.Express, service: OperationsSer
     if (!run || run.source !== "alert") { res.sendStatus(404); return; }
     res.json(notifications.preview(res.locals.user.userId, alertDetail(run)));
   });
+  router.post("/:id/reinvestigate", async (req, res, next) => {
+    try {
+      const original = service.get(res.locals.user.userId, req.params.id);
+      if (!original || original.source !== "alert") { res.sendStatus(404); return; }
+      const run = await service.execute(res.locals.user, original.scenario, "alert", original.account, "重新调查模拟告警");
+      res.status(201).json(alertDetail(run));
+    } catch (error) { next(error); }
+  });
   router.post("/:id/notifications", (req, res, next) => {
     try {
       const run = service.get(res.locals.user.userId, req.params.id);
       if (!run || run.source !== "alert") { res.sendStatus(404); return; }
-      const { key, previewHash } = z.object({ key: z.string().trim().min(1).max(100), previewHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(req.body);
+      const { key, previewHash } = z.object({ key: z.string().trim().min(1).max(100).refine(value => !value.startsWith("auto:")), previewHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict().parse(req.body);
       const result = notifications.send(res.locals.user.userId, alertDetail(run), key, previewHash);
       res.status(result.duplicate ? 200 : 201).json(result);
     } catch (error) {

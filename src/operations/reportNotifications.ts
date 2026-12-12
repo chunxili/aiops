@@ -19,6 +19,7 @@ export type SendRecord = {
   id: string; owner: string; alertId: string; key: string; account: string; severity: string;
   time: string; mode: "mock"; status: "simulated" | "skipped"; reason: string;
   recipients: string[]; matchedRuleIds: string[]; subject: string; body: string;
+  trigger?: "automatic" | "manual";
 };
 export class NotificationConflict extends Error {}
 
@@ -66,7 +67,14 @@ export class ReportNotifications {
     const content = { readiness, recipients, matchedRuleIds: matched.map(rule => rule.id), subject, body };
     return { mode: "mock", ...content, previewHash: createHash("sha256").update(JSON.stringify(content)).digest("hex") };
   }
-  send(owner: string, alert: Alert, key: string, previewHash: string) {
+  automatic(owner: string, alert: Alert) {
+    const preview = this.preview(owner, alert);
+    const sent = this.records(owner).find(record => record.alertId === alert.id && record.status === "simulated" &&
+      record.body === preview.body && JSON.stringify([...record.recipients].sort()) === JSON.stringify(preview.recipients));
+    if (sent) return { ...sent, reason: "该报告已有相同收件人的模拟发送记录，自动触发已去重" };
+    return this.send(owner, alert, "auto:" + alert.id, preview.previewHash, "automatic").record;
+  }
+  send(owner: string, alert: Alert, key: string, previewHash: string, trigger: "automatic" | "manual" = "manual") {
     const existing = this.records(owner).find(record => record.key === key);
     if (existing) {
       if (existing.alertId !== alert.id) throw new NotificationConflict("同一请求标识不能用于不同告警");
@@ -75,10 +83,12 @@ export class ReportNotifications {
     const preview = this.preview(owner, alert);
     if (preview.previewHash !== previewHash) throw new NotificationConflict("收件规则或报告已变化，请重新预览");
     const record: SendRecord = {
-      ...preview, id: randomUUID(), owner, alertId: alert.id, key, account: alert.account, severity: alert.severity,
+      ...preview, id: randomUUID(), owner, alertId: alert.id, key, trigger, account: alert.account, severity: alert.severity,
       time: new Date().toISOString(), mode: "mock", status: preview.readiness === "ready" ? "simulated" : "skipped",
       reason: preview.readiness === "ready" ? "模拟投递完成，未发送真实邮件" : preview.readiness === "no_recipients" ? "无匹配且启用的收件规则，已跳过" : "尚无 RCA 报告，已跳过",
     };
-    this.data.records.unshift(record); this.save(); return { record, duplicate: false };
+    this.data.records.unshift(record);
+    try { this.save(); } catch (error) { this.data.records = this.data.records.filter(item => item !== record); throw error; }
+    return { record, duplicate: false };
   }
 }

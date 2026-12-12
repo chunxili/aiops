@@ -17,6 +17,7 @@ export type Run = {
   durationMs?: number; events: RunEvent[]; result?: ChatResponse; error?: string;
   feedback?: "helpful" | "unhelpful"; tokens: null; cost: null; mode: "mock";
   followUps?: { id: string; question: string; answer: string; time: string }[];
+  notification?: { status: "simulated" | "skipped" | "failed"; recordId?: string; reason: string; updatedAt: string };
 };
 
 class TracedRegistry extends ToolRegistry {
@@ -73,6 +74,7 @@ export function scenarioTools(scenario: Scenario, account: string): ToolDefiniti
 }
 
 export class OperationsService {
+  private alertCompleted?: (run: Run) => NonNullable<Run["notification"]>;
   private readonly path: string;
   private readonly runs: Run[];
   constructor(path = process.env.OPERATIONS_DATA_FILE ?? ".operations-runs.json") {
@@ -90,6 +92,18 @@ export class OperationsService {
     renameSync(this.path + ".tmp", this.path);
   }
   get storagePath() { return this.path; }
+  onAlertCompleted(handler: (run: Run) => NonNullable<Run["notification"]>) {
+    this.alertCompleted = handler;
+    // Recover reports saved before notification processing or a process restart.
+    for (const run of this.runs) this.notifyCompleted(run);
+  }
+  private notifyCompleted(run: Run) {
+    if (!this.alertCompleted || run.source !== "alert" || run.status !== "completed" || !run.result?.rca_report ||
+      (run.notification && run.notification.status !== "failed")) return;
+    try { run.notification = this.alertCompleted(run); }
+    catch { run.notification = { status: "failed", reason: "模拟通知记录保存失败，可重试；RCA 报告已保留", updatedAt: new Date().toISOString() }; }
+    this.save();
+  }
   list(owner: string) { return this.runs.filter(run => run.owner === owner); }
   get(owner: string, id: string) { return this.list(owner).find(run => run.id === id); }
   async followUp(user: UserIdentity, id: string, question: string) {
@@ -136,6 +150,7 @@ export class OperationsService {
       run.finishedAt = new Date().toISOString(); run.durationMs = performance.now() - start;
       this.save();
     }
+    this.notifyCompleted(run);
     return run;
   }
   metrics(owner: string) {

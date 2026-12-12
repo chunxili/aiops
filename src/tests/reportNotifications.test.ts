@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import express from "express";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,19 +6,22 @@ import { join } from "node:path";
 import { OperationsService } from "../operations/service.js";
 import { ReportNotifications } from "../operations/reportNotifications.js";
 import { registerAlertCenter } from "../operations/alertRoutes.js";
+import { alertDetail } from "../operations/alertContext.js";
 
-async function fixture(test: (base: string, storage: string, operations: OperationsService) => Promise<void>) {
+async function fixture(test: (base: string, storage: string, operations: OperationsService, notifications: ReportNotifications) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), "rca-notifications-")), storage = join(dir, "notifications.json");
   const operations = new OperationsService(join(dir, "runs.json"));
-  const app = express(); app.use(express.json()); registerAlertCenter(app, operations, new ReportNotifications(storage));
+  const notifications = new ReportNotifications(storage);
+  const app = express(); app.use(express.json()); registerAlertCenter(app, operations, notifications);
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => res.status(422).json({ detail: String(error) }));
   const server = app.listen(0);
   try {
     const address = server.address(); if (!address || typeof address === "string") throw new Error("No port");
-    await test("http://127.0.0.1:" + address.port + "/api/alert-center", storage, operations);
+    await test("http://127.0.0.1:" + address.port + "/api/alert-center", storage, operations, notifications);
   } finally { server.close(); rmSync(dir, { recursive: true }); }
 }
 const rule = { name: "生产严重", account: "wallpaper-prd", severity: "critical", recipients: ["oncall@example.com"], enabled: true };
+const user = { userId: "alice", username: "alice", groups: [], roles: [], modulePermissions: ["AIOps", "Alert", "EKS", "Log"] };
 function request(base: string, path: string, method = "GET", body?: unknown, user = "alice") {
   return fetch(base + path, { method, headers: { "Content-Type": "application/json", "x-user-id": user }, body: body === undefined ? undefined : JSON.stringify(body) });
 }
@@ -26,6 +29,95 @@ async function seed(base: string) {
   await request(base, "/demo", "POST", {});
   return (await (await request(base, "/")).json()).alerts;
 }
+
+it("automatically sends after completed RCA using account and severity rules, while refresh and demo retries never resend", async () => {
+  await fixture(async base => {
+    await request(base, "/notification-rules", "POST", rule);
+    const alerts = await seed(base);
+    expect(alerts.filter((a: { notification: { status: string } }) => a.notification.status === "simulated")).toHaveLength(2);
+    expect(alerts.filter((a: { notification: { status: string } }) => a.notification.status === "skipped")).toHaveLength(2);
+    await Promise.all([request(base, "/demo", "POST", {}), request(base, "/demo", "POST", {}), request(base, "/")]);
+    const { records } = await (await request(base, "/notification-records")).json();
+    expect(records).toHaveLength(4);
+    expect(records.every((r: { trigger: string }) => r.trigger === "automatic")).toBe(true);
+    expect(records.filter((r: { status: string }) => r.status === "simulated").every((r: { account: string; severity: string; recipients: string[] }) =>
+      r.account === "wallpaper-prd" && r.severity === "critical" && r.recipients.join() === "oncall@example.com")).toBe(true);
+  });
+});
+
+it("recovers the completion-to-notification crash window on restart without duplicate records", async () => {
+  await fixture(async (base, storage, operations) => {
+    await request(base, "/notification-rules", "POST", rule);
+    const alerts = await seed(base);
+    const run = operations.get("alice", alerts.find((a: { scenario: string }) => a.scenario === "oom").id)!;
+    delete run.notification;
+    operations.feedback("alice", run.id, "helpful");
+    const restarted = new OperationsService(operations.storagePath), saved = new ReportNotifications(storage);
+    registerAlertCenter(express(), restarted, saved);
+    expect(restarted.get("alice", run.id)?.notification?.status).toBe("simulated");
+    expect(saved.records("alice")).toHaveLength(4);
+    registerAlertCenter(express(), restarted, saved);
+    expect(saved.records("alice")).toHaveLength(4);
+  });
+});
+
+it("does not retroactively resend skipped reports after rule edits, but automatically sends a new investigation", async () => {
+  await fixture(async base => {
+    const alerts = await seed(base), alert = alerts.find((a: { scenario: string }) => a.scenario === "release_change");
+    expect(alert.notification.status).toBe("skipped");
+    await request(base, "/notification-rules", "POST", rule);
+    await request(base, "/demo", "POST", {});
+    const result = await request(base, "/" + alert.id + "/reinvestigate", "POST", {});
+    expect(result.status).toBe(201);
+    const latest = await result.json();
+    expect(latest.id).not.toBe(alert.id); expect(latest.notification.status).toBe("simulated");
+    expect((await (await request(base, "/notification-records")).json()).records).toHaveLength(5);
+    expect((await request(base, "/" + alert.id + "/reinvestigate", "POST", {}, "bob")).status).toBe(404);
+    expect((await request(base, "/" + alert.id + "/notifications", "POST", { key: "auto:forged", previewHash: "a".repeat(64) })).status).toBe(422);
+  });
+});
+
+it("keeps RCA completed if notification fails and retries with the same automatic identity", async () => {
+  await fixture(async (base, storage, operations, notifications) => {
+    await request(base, "/notification-rules", "POST", rule);
+    const spy = vi.spyOn(notifications, "automatic").mockImplementationOnce(() => { throw new Error("simulated storage error"); });
+    try {
+      const run = await operations.execute(user, "oom", "alert", "wallpaper-prd", "排查 OOM");
+      expect(run.status).toBe("completed"); expect(run.result?.rca_report).toBeDefined();
+      expect(run.notification?.status).toBe("failed");
+      expect(new OperationsService(operations.storagePath).get("alice", run.id)?.notification?.status).toBe("failed");
+      registerAlertCenter(express(), operations, notifications);
+      expect(run.notification?.status).toBe("simulated");
+      expect(new ReportNotifications(storage).records("alice")).toHaveLength(1);
+    } finally { spy.mockRestore(); }
+  });
+});
+
+it("does not automatically send chat replies, follow-ups or failed RCA investigations", async () => {
+  await fixture(async (_base, _storage, operations, notifications) => {
+    await operations.execute(user, "oom", "chat", "wallpaper-prd", "查询");
+    await operations.execute(user, "tool_failure", "alert", "wallpaper-prd", "排查");
+    expect(notifications.records("alice")).toHaveLength(0);
+    const alert = await operations.execute(user, "oom", "alert", "wallpaper-prd", "排查");
+    await operations.followUp(user, alert.id, "继续解释证据");
+    expect(notifications.records("alice")).toHaveLength(1);
+    expect(notifications.records("bob")).toHaveLength(0);
+  });
+});
+
+it("reuses an identical prior manual delivery during automatic recovery", async () => {
+  await fixture(async (base, _storage, operations, notifications) => {
+    await request(base, "/notification-rules", "POST", rule);
+    const legacy = new OperationsService(operations.storagePath + ".legacy");
+    const run = await legacy.execute(user, "oom", "alert", "wallpaper-prd", "排查");
+    const detail = alertDetail(run), preview = notifications.preview("alice", detail);
+    const manual = notifications.send("alice", detail, "old-manual-send", preview.previewHash).record;
+    registerAlertCenter(express(), legacy, notifications);
+    expect(notifications.records("alice")).toHaveLength(1);
+    expect(run.notification?.recordId).toBe(manual.id);
+    expect(run.notification?.reason).toContain("去重");
+  });
+});
 
 it("matches account AND severity, merges wildcard rules, ignores disabled rules and deduplicates email addresses", async () => {
   await fixture(async base => {
@@ -63,8 +155,9 @@ it("persists immutable simulated delivery snapshots, deduplicates retries and re
     expect((await request(base, "/" + alert.id + "/notifications", "POST", { ...input, key: "send-2" })).status).toBe(409);
     expect((await request(base, "/" + alerts.find((a: { scenario: string }) => a.scenario === "oom").id + "/notifications", "POST", input)).status).toBe(409);
     const restored = new ReportNotifications(storage);
-    expect(restored.records("alice")).toHaveLength(1);
-    expect(restored.records("alice")[0].recipients).toEqual(["oncall@example.com"]);
+    const manual = restored.records("alice").filter(record => record.trigger !== "automatic");
+    expect(manual).toHaveLength(1);
+    expect(manual[0].recipients).toEqual(["oncall@example.com"]);
     expect(restored.rules("alice")[0].recipients).toEqual(["new@example.com"]);
     expect((await (await request(base, "/notification-records")).json()).records[0].body).toBe(first.record.body);
     await request(base, "/notification-rules/" + config.id, "PUT", { ...rule, enabled: false });

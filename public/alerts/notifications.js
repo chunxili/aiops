@@ -42,7 +42,7 @@ window.AlertNotifications = (() => {
     if (!values.length) $('notification-records').append(el('p', '暂无模拟发送记录。选择告警后点击「预览 / 模拟发送 RCA 报告」。'));
     for (const record of values) {
       const card = el('article', null, 'send-record');
-      card.append(el('strong', (record.status === 'simulated' ? '模拟成功' : '已跳过') + ' · ' + record.subject),
+      card.append(el('strong', (record.trigger === 'automatic' ? '自动 · ' : '手动 · ') + (record.status === 'simulated' ? '模拟成功' : '已跳过') + ' · ' + record.subject),
         el('p', time(record.time) + ' / ' + accountLabel(record.account) + ' / ' + severityLabel(record.severity)),
         el('p', '收件人：' + (record.recipients.join('；') || '无')), el('p', record.reason));
       const snapshot = el('details'); snapshot.append(el('summary', '查看当次报告快照'), el('pre', record.body)); card.append(snapshot);
@@ -101,5 +101,5 @@ window.AlertNotifications = (() => {
     finally { $('demo-rules').disabled = false; }
   };
   records().catch(error => { $('notification-records').textContent = error.message; });
-  return { preview };
+  return { preview, refreshRecords: records };
 })();

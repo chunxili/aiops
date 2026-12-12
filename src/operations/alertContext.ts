@@ -37,6 +37,7 @@ export function alertDetail(run: Run) {
     account: run.account, scenario: run.scenario, state: "firing", mode: "mock", startedAt: run.startedAt,
     rcaStatus: run.result?.rca_report?.status ?? "failed", report: run.result?.rca_report,
     error: run.error, followUps: run.followUps ?? [],
+    notification: run.notification ?? { status: run.status === "completed" ? "pending" : "not_ready", reason: run.status === "completed" ? "等待自动模拟发送" : "RCA 尚未完成或失败，不自动发送" },
     timeline: timeline.filter(event => Number.isFinite(Date.parse(event.time))).sort((a, b) => Date.parse(a.time) - Date.parse(b.time)),
     chatUrl: "/agent-chat/demo/?alert=" + encodeURIComponent(run.id),
   };
