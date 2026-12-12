@@ -16,6 +16,8 @@ import { registerOperations } from "../operations/routes.js";
 import { registerAlertCenter } from "../operations/alertRoutes.js";
 import { OperationsService } from "../operations/service.js";
 import { registerModules } from "../modules/routes.js";
+import { ModuleError, ModuleStore } from "../modules/store.js";
+import { PlatformChat, platformChatSchema } from "../modules/chat.js";
 
 export function createApp() {
   const app = express();
@@ -24,7 +26,9 @@ export function createApp() {
   const operations = new OperationsService();
   registerOperations(app, operations);
   registerAlertCenter(app, operations);
-  registerModules(app, operations);
+  const moduleStore = new ModuleStore();
+  registerModules(app, operations, moduleStore);
+  const platformChat = new PlatformChat(moduleStore);
   const liveAws = process.env.AIOPS_AWS_MODE === "assume-role";
   if (liveAws && process.env.AIOPS_TRUST_KEYCLOAK_PROXY !== "true") {
     throw new Error("Live AWS mode requires AIOPS_TRUST_KEYCLOAK_PROXY=true.");
@@ -54,6 +58,11 @@ export function createApp() {
 
   app.post(["/api/agent/chat", "/api/alerts/rca"], async (req, res, next) => {
     try {
+      if (req.path === "/api/agent/chat" && req.body.channel === "platform") {
+        if (req.header("sec-fetch-site") && !["same-origin", "none"].includes(req.header("sec-fetch-site")!)) { res.sendStatus(403); return; }
+        const result = await platformChat.chat(platformChatSchema.parse(req.body), extractIdentity(req, trustedIdentity));
+        res.set("Cache-Control", "no-store").json(result); return;
+      }
       const request = chatRequestSchema.parse(req.body);
       if (req.path === "/api/alerts/rca") request.request_type = "rca";
       const identity = extractIdentity(req, trustedIdentity);
@@ -136,6 +145,7 @@ export function createApp() {
   registerDeliveryRoutes(app);
 
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    if (error instanceof ModuleError) { res.status(error.status).json({ detail: error.message }); return; }
     if (error instanceof AwsScopeError) {
       res.status(error.status).json({ detail: error.message });
       return;

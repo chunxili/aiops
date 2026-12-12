@@ -884,3 +884,9 @@ AWS MCP 和 DeepWiki 可以在 ToolRegistry 增加适配器。对 AWS MCP 映射
 AWS 查询默认经固定的 AWS CLI 命令执行。要切换到 MCP，在对应的 `AIOPS_AWS_TARGETS` 记录中加上 `"mcpUrl":"http://127.0.0.1:5051/mcp"`。每个桥接进程仅绑定一个账号、集群和日志组。为桥接进程配置 Jump 账号凭据，把同一目标记录（去掉 `mcpUrl`）作为 `AIOPS_AWS_MCP_BINDING`，再运行 `npm.cmd run build` 和 `npm.cmd run start:aws-mcp`。多个目标分别配置端口。这个桥接服务使用 Streamable HTTP，只接受本机请求，公开的工具仅为 `eks_describe_cluster` 和 `cloudwatch_sample_logs`。
 
 如需仓库文档，在目标记录中添加 `"deepWikiRepo":"owner/public-repo"`。拥有 ServiceCatalog 权限的用户可通过统一工具网关查询。DeepWiki 只接收配置中的公开仓库名和固定文档问题。用户原文、AWS 日志和凭据不会发往 DeepWiki。
+# Agent Chat 模块联动
+
+导航保持不变。Agent Chat 已接入集群、AWS Health、费用、SSL 证书和 WAF 的共享模拟数据，支持跨账号查询、证据表格、多轮补充账号，以及证书/WAF 的待审批变更。批准与模拟执行分别需要人工确认，状态及审计记录与模块页同步。
+
+完整交互示例、工具路径和生产替换边界见 [Agent Chat 模块联动演示](docs/agent-module-chat.md)。
+
