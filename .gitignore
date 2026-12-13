@@ -15,3 +15,8 @@ build/
 .platform-modules.json*
 .agent-workspace.json*
 .local-postgres/
+
+.dsh-pilot/
+dsh-test-output.txt
+dsh-platform-test.txt
+full-test-output.txt

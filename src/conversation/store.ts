@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AnalysisFinding, AnalysisStep, ToolCall } from "../schemas/agent.js";
+import type { AnalysisFinding, AnalysisStep, ChatRequest, ChatResponse, ToolCall } from "../schemas/agent.js";
 import type { UserIdentity } from "../auth/identity.js";
 
 export type ConversationMessage = {
@@ -15,6 +15,8 @@ export type ClarificationState = {
 };
 
 export type Conversation = {
+  target?: ChatRequest["target"];
+  runtime?: ChatResponse["runtime"];
   id: string;
   userId: string;
   title: string;

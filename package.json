@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Read-only AWS Platform AIOps Agent with a Claude-SDK-shaped runtime and MiniMax model adapter.",
+  "description": "TypeScript AIOps Agent with internal OpenAI-compatible models and optional official DSH orchestration.",
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "node dist/server.js",
@@ -14,7 +14,9 @@
     "build": "tsc -p tsconfig.json",
     "knowledge:check": "node dist/scripts/checkKnowledge.js",
     "test": "vitest run",
-    "start:aws-mcp": "node dist/integrations/aws/mcpServer.js"
+    "start:aws-mcp": "node dist/integrations/aws/mcpServer.js",
+    "dsh:install": "npm ci --prefix deploy/dsh-pilot",
+    "start:dsh": "node --env-file=.env.postgres.local --env-file=.env.dsh.local scripts/start-dsh-pilot.mjs"
   },
   "dependencies": {
     "@langchain/core": "^1.2.8",

@@ -22,6 +22,8 @@ import { streamPlatformChat } from "../modules/chatStream.js";
 import { registerWorkspace } from "../modules/workspaceRoutes.js";
 
 export function createApp() {
+  if (process.env.AGENT_RUNTIME && !["legacy","dsh"].includes(process.env.AGENT_RUNTIME)) throw new Error("Unknown AGENT_RUNTIME");
+  if (process.env.AGENT_RUNTIME === "dsh" && (process.env.NODE_ENV === "production" || process.env.AIOPS_AWS_MODE === "assume-role")) throw new Error("DSH pilot requires fake AWS and non-production mode");
   const app = express();
   registerNavigation(app);
   app.use(express.json());
@@ -108,6 +110,7 @@ export function createApp() {
         id: conversation.id,
         title: conversation.title,
         messages: conversation.messages,
+        runtime: conversation.runtime,
         toolCalls: conversation.toolCalls,
         findings: conversation.findings,
         analysisPlan: conversation.analysisPlan,

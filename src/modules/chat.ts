@@ -1,3 +1,4 @@
+import { runDshPlatform } from "../agent/dsh/platform.js";
 import { createHash } from "node:crypto";
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 import { z } from "zod";
@@ -90,8 +91,9 @@ export class PlatformChat {
     try {
       Object.assign(session, await this.workspace.start(identity.userId, input.conversation_id, input.request_id, encoded, input.message)); tracking = true;
       heartbeat = setInterval(() => { this.workspace.heartbeat(identity.userId, input.conversation_id, input.request_id).catch(error => leaseController.abort(error)); }, 10000); heartbeat.unref();
-      const rawModel = this.model();
-      const client = rawModel instanceof MockModelClient ? rawModel : new GovernedModel(rawModel);
+      const dshMode = process.env.AGENT_RUNTIME === "dsh";
+      const rawModel: ModelClient = dshMode ? new MockModelClient() : this.model();
+      const client: ModelClient = rawModel instanceof MockModelClient ? rawModel : new GovernedModel(rawModel);
       if (client instanceof GovernedModel) progress.modelMetrics = client.metrics;
       const resolution = resolveChatContext(input.message, session.context, session.pending, input.accounts, this.store);
       const { context, effective: message } = resolution;
@@ -101,10 +103,16 @@ export class PlatformChat {
       const clarify = (answer: string) => ({ mode: "mock", conversation_id: input.conversation_id, answer, needs_clarification: true, tool_calls: [], accounts: scope, context,
         clarification_choices: !scope.length ? ["wallpaper-prd", "wallpaper-stg", "两个账号"] : /上月/.test(answer) ? ["费用"] : /日志|集群|资源|工作负载/.test(answer) ? ["render-prd", "render-stg", "render-worker"] : [] });
       let result: unknown;
-      const semanticKind = client instanceof GovernedModel && rawModel.classify ? await client.classify(message + "；上下文：" + JSON.stringify(context), options.signal) : undefined;
+      const semanticKind = !dshMode && client instanceof GovernedModel && rawModel.classify ? await client.classify(message + "；上下文：" + JSON.stringify(context), options.signal) : undefined;
       const investigationScenario: Scenario | undefined = semanticKind ? (semanticKind === "normal" ? undefined : semanticKind as Scenario) : /数据库|慢查询|RDS|ElastiCache|DynamoDB/i.test(message) ? "database" : /变更评审|变更风险|Terraform|评审.*PR/i.test(message) ? "change_review" : /降噪|告警噪声|重复告警/.test(message) ? "noise" : /OOM|内存异常/i.test(message) ? "oom" : /CrashLoop|启动失败|反复崩溃/i.test(message) ? "crashloop" : /发布.*(异常|故障|崩溃)|最近发布.*分析/.test(message) ? "release_change" : /RCA|根因|故障分析|排查.*异常/i.test(message) ? "capacity" : /继续(分析|调查|验证|排查)/.test(message) ? session.context?.investigationScenario : undefined;
       const semanticPlanNeeded = !(client instanceof MockModelClient) && resolution.question === "你想继续查询集群、日志、AWS Health、费用、证书还是 WAF？";
-      if (investigationScenario && scope.length && !/未找到|资源名称/.test(resolution.question ?? "")) {
+      if (dshMode && scope.length && !/续期|更新证书|验证证书|部署证书|封禁|解封|加入黑名单|添加黑名单|移除黑名单|删除|扩容|重启|回滚|缩容|修改|delete|restart|scale/i.test(message) && !/未找到|资源名称/.test(resolution.question ?? "")) {
+        const dsh = await runDshPlatform(this.store,identity,context,message+"\n上一轮话题："+session.message,emit,options.signal);
+        streamedAnswer = dsh.streamed;
+        result = {mode:"mock",conversation_id:input.conversation_id,accounts:scope,context,answer:dsh.answer,tool_calls:dsh.tool_calls,runtime:dsh.runtime};
+        session.pending=undefined; session.context=context; session.scope=scope; session.message=message;
+      }
+      else if (investigationScenario && scope.length && !/未找到|资源名称/.test(resolution.question ?? "")) {
         if (!identity.modulePermissions.includes("AIOps")) throw new ModuleError("没有调查权限", 403);
         const service = this.investigations ??= new OperationsService(undefined, this.model);
         const runs = [];

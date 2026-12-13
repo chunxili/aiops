@@ -1,5 +1,7 @@
 # AWS Platform AIOps Agent
 
+> 新增可选 [DSH 内部模型试点](docs/dsh-pilot.md)：官方 DSH 主 Agent 根据内部 OpenAI 兼容模型的 tool calls 选择直接查询、集群诊断 Agent 和原生 Skills；复用原工具注册、导航、PostgreSQL 会话和变更审批。`AGENT_RUNTIME=dsh` 启用，AWS 仍为假数据；缺少模型配置时明确报错，不使用固定模型响应。
+
 > 当前实现：只支持内部自建模型（或显式非生产 mock）。Agent Chat 与告警中心共用有预算的动态调查链；不再新增独立运行中心菜单。运行概览、知识包和评测位于 Agent Chat 页面内，RCA 轨迹位于告警中心。数据库诊断、告警降噪和变更评审使用假数据。详见 [共享调查与治理说明](docs/shared-investigation.md)。本文早期 MiniMax/兼容层选型说明仅为历史背景，不代表仍允许外部模型。
 
 这是一个面向 AWS 平台运维场景的 AIOps Agent。项目采用 TypeScript + LangGraph.js，目标是兼容既有的 Backstage + TypeScript + React AIOps 平台，让原平台能力和后续扩展能力可以持续接入 Agent。
@@ -10,7 +12,7 @@
 POST /api/agent/chat
 ```
 
-当前版本默认连接本地 OpenAI-compatible 大模型接口，也可以切换到 MiniMax 或 mock 模型。AWS 账号由 `MockAwsProvider` 模拟。
+当前版本连接内部 OpenAI-compatible 大模型接口；仅非生产演示可显式使用 mock 模型。AWS 账号由 `MockAwsProvider` 模拟。
 
 ## 总体架构
 

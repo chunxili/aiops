@@ -54,6 +54,7 @@ export type SelfHealingProposal = {
 };
 
 export type ChatResponse = {
+  runtime?: { engine: "dsh"; version: string; model: "internal-openai"; data: "mock"; root_session_id: string; events: { type: "status" | "delta"; text: string; agentId?: string }[] };
   investigation?: import("../agent/investigation.js").InvestigationMetadata;
   rca_report?: import("../agent/evidenceRca.js").RcaReport;
   answer: string;

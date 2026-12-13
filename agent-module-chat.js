@@ -11,7 +11,7 @@
   function card(message) {
     const data = message.platform, host = document.createElement('div');
     host.className = 'answer';
-    host.innerHTML = '<div class="agent-label">◈ 统一 Agent · 模拟数据' + (data.streaming ? ' · 正在分析' : data.incomplete ? ' · 未完成' : '') + '</div>';
+    host.innerHTML = '<div class="agent-label">' + (data.runtime?.engine === 'dsh' ? '◈ DSH · 内部模型 · AWS 假数据' : '◈ 统一 Agent · 模拟数据') + (data.streaming ? ' · 正在分析' : data.incomplete ? ' · 未完成' : '') + '</div>';
     const context = data.context || data.trace?.find(event => event.type === 'context')?.context;
     if (context) {
       const scope = document.createElement('div'); scope.className = 'trace';
