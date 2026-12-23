@@ -351,6 +351,127 @@ body.desk #demo #insight #noteTitle{word-break:normal}
 body.desk #demo:not(.sideBy) #insight{font-size:clamp(14px,min(1.31vw,2.52vh),24px)}
 body.desk #demo:not(.sideBy) #insight #stepDeep{font-size:1em;line-height:1.48}
 body.desk #demo.sideBy #insight #noteHead{align-self:start}
+body.desk{--blue:#345add;--ink:#17253e;--muted:#64748b;--paper:#f3f6fb;--edge:#dde4ee;--mint:var(--blue);font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--paper);-webkit-font-smoothing:antialiased}
+.desk aside{background:#121d32;padding:clamp(13px,1.2vw,26px) 12px 6px;color:#eaf1ff}
+.desk aside strong{font-size:clamp(17px,1.27vw,28px);letter-spacing:0;display:flex;align-items:center;gap:6px}
+.desk aside strong b{color:#fff;letter-spacing:.04em}
+.desk aside strong:before{content:"";background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%2399bcff' d='M16 2L31 10L16 18L1 10Z'/%3E%3Cpath fill='%23668dff' d='M1 14L16 22L31 14V18L16 26L1 18Z'/%3E%3Cpath fill='%234a70e6' d='M1 21L16 29L31 21V24L16 32L1 24Z'/%3E%3C/svg%3E") center/contain no-repeat;width:1.55em;height:1.55em;margin-right:3px}
+.desk #count{font-size:clamp(12px,.91vw,18px);color:#9baecb;margin:8px 9px 2px}
+.desk aside input{background:#1d2c46;border:1px solid #304058;border-radius:8px;font-size:clamp(13px,1vw,18px);margin:11px 3px 6px;padding:7px 9px}
+.desk aside input::placeholder{color:#abbad2}
+.desk nav{scrollbar-color:#3d4e66 transparent}
+.desk nav h4{color:#93a9c8;margin:16px 10px 6px;font-size:clamp(12px,.91vw,18px);font-weight:500}
+.desk nav button{padding:8px 11px;color:#d4dff1;border-radius:7px;gap:14px}
+.desk nav button:hover{background:#223351}
+.desk nav button.active{background:#2e51c5;color:white;font-weight:600}
+.desk nav button.active i:empty:after{content:'●';font-size:10px;color:#bdd2ff}
+.desk nav span{font-size:.87em;font-family:Consolas,monospace;color:#a9bedc}
+.desk nav button.active span{color:white;opacity:1}
+.desk header{background:white;border-color:var(--edge);padding-block:clamp(6px,1vh,16px);gap:.45vw}
+.desk header button{color:#435674;border:1px solid transparent;background:transparent;font-weight:500;padding-inline:.6em;border-radius:7px}
+.desk header button:hover,.desk #readerBtn:hover{background:#edf2fd;color:var(--blue)}
+.desk #readerBtn{color:#425773}
+.desk #catalog,.desk #full{border-color:var(--edge)}
+.desk #num{color:#4163d4;font-size:clamp(12px,1vw,19px);background:#edf2ff;border-radius:6px;padding:5px 8px;font-weight:600}
+.desk #label{color:#12223d;font-size:clamp(17px,1.48vw,30px);font-weight:650}
+.desk #line{background:#4a6fe1;height:2px}
+.desk #page>.lead{color:#485974;padding-left:11px;border-left:3px solid #88a4f7;font-size:clamp(14px,1.13vw,23px);line-height:1.55;margin-bottom:10px}
+.desk #page{padding-top:clamp(9px,1.5vh,20px)}
+body.desk #demo#demo{background:var(--paper);--active:var(--blue);border:none;box-shadow:none;padding:0;gap:clamp(7px,1.3vh,17px) clamp(10px,1.08vw,22px);overflow:visible}
+body.desk #demo#demo.alt{--active:#b85113}
+body.desk.largeDemo #demo#demo{padding:clamp(9px,1.4vw,28px);border-radius:0;overflow:hidden}
+.desk #demo .toolrow{gap:8px}
+.desk #demo .toolrow strong{font-weight:650;color:#263752}
+.desk #demo .toolrow strong:before{content:"";display:inline-block;width:9px;height:9px;background:var(--active);border-radius:50%;margin-right:10px;vertical-align:2px;box-shadow:0 0 0 4px #dbe6ff;margin-left:5px}
+body.desk #demo#demo button:not(.cue),body.desk #demo#demo select{background:white;color:#324666;border:1px solid #d7e0ec;border-radius:8px;font-weight:500;transition:background .14s}
+body.desk #demo#demo button:not(.cue):hover{background:#eaf0ff;border-color:#91adf2}
+body.desk #demo#demo .toolrow button[aria-pressed=true]{color:var(--active);border-color:currentColor;background:#e9efff;font-weight:650}
+body.desk #demo#demo.alt .toolrow button[aria-pressed=true]{background:#fff0e4}
+body.desk #demo#demo #autoPlay{background:var(--blue);color:white;border-color:var(--blue);font-weight:600;box-shadow:0 3px 7px #3351c421}
+.desk #autoPlay:before{content:"▶";font-size:.8em;margin-right:.45em}
+.desk #autoPlay[aria-pressed=true]:before{content:"Ⅱ"}
+.desk #restart:before{content:"↺";margin-right:.34em}
+.desk #prevStep:before{content:"‹";margin-right:.38em}
+.desk #nextStep:after{content:"›";margin-left:.38em}
+.desk #demo #hintStep{color:var(--muted)}
+.desk #demo .mapArea,.desk #demo .timeArea,.desk #demo .triplet,.desk #demo #insight{border-radius:13px!important;border:1px solid var(--edge)!important;box-shadow:0 2px 5px #1f356508!important}
+body.desk #demo .mapArea{background-color:#172641;background-image:radial-gradient(#7793bd35 1px,transparent 1px);background-size:16px 16px;border-color:#223658!important}
+body.desk #demo #graph{padding:clamp(8px,1.05vw,22px)}
+.desk #graph svg>path:not(#activeLink){stroke:#7186a9;stroke-width:1.4;stroke-dasharray:4 5}
+.desk #graph .node rect{fill:#263957;stroke:#4a6388;stroke-width:1}
+.desk #graph .node text:first-of-type{font-size:16px;fill:#eef3ff}
+.desk #graph .node text:last-of-type{font-size:12.5px;font-weight:400;fill:#b5c7e3}
+.desk #graph .node.hot rect{fill:#365ce2;stroke:#a8c3ff;stroke-width:1.5}
+.desk #graph .node.hot text:last-of-type{fill:#e0eaff}
+.desk #graph .node.recipient rect{fill:#e4edff;stroke:#a0bfff}
+.desk #graph .node.recipient text:first-of-type{fill:#18326a}
+.desk #graph .node.recipient text:last-of-type{fill:#375693}
+.desk #demo.alt .node.recipient rect{fill:#ffdbb7;stroke:#ffa25d}
+.desk #demo.alt .node.recipient text{fill:#803817}
+.desk #graph .node:hover rect{stroke:white;stroke-width:2}
+.desk #graph #activeLink{stroke-width:2.5}
+body.desk #demo #parties{background:#f4f7fd;color:#62728e;font-weight:500;padding:0;border-bottom:1px solid #e4ebf5}
+body.desk #demo #parties b{font-weight:550;padding:.46em 0;border-radius:0}
+body.desk #demo #parties b.lit{color:var(--active);background:#e7eeff;box-shadow:inset 0 -2px var(--active)}
+body.desk #demo.alt #parties b.lit{background:#fff0e6}
+body.desk #demo #seq{background:repeating-linear-gradient(90deg,transparent 0,transparent calc(12.5% - .5px),#dee6f1 calc(12.5% - .5px),#dee6f1 calc(12.5% + .5px),transparent calc(12.5% + .5px),transparent 25%)}
+body.desk #demo #seq button.cue{color:#516480;border-color:#f1f4f9;font-weight:400}
+body.desk #demo #seq button.cue.current{background:#e9efff;color:#254dce;box-shadow:inset 4px 0 #3c61db;font-weight:700}
+body.desk #demo #seq button.cue.detour{color:#ac4b14;background:#fff8f3}
+body.desk #demo #seq button.cue.current.detour{background:#ffebd9;box-shadow:inset 4px 0 #cd601d}
+body.desk #demo #seq button.cue:hover{background-color:#edf3fc}
+body.desk #demo #seq .cue:not(.current) i{opacity:.63}
+body.desk #demo #seq .cue span{padding:0 .35em}
+.desk #demo .cue em{font-size:.8em;opacity:.75;font-style:normal;font-variant-numeric:tabular-nums;margin-right:.8em}
+body.desk #demo #seq button.cue.current span{background:transparent}
+body.desk #demo#demo .triplet{overflow:hidden;background:white;gap:0;padding:1px 12px}
+body.desk #demo#demo .triplet>div{background:white;border-radius:0;padding:.35em .15em;min-width:0;color:#233452;border-bottom:1px solid #e9eef6}
+body.desk #demo#demo .triplet>div:last-child{border:0;color:var(--active);font-weight:600}
+body.desk #demo#demo .triplet small{font-weight:500;color:#657790;letter-spacing:0;font-size:.85em}
+body.desk #demo#demo #insight{background:white;color:#263650;border-top:1px solid #dbe2ee}
+body.desk #demo #insight #noteText{font-weight:500;color:#263a59}
+body.desk #demo #stepDeep{border-color:#e1e7f0;color:#3c4c66}
+body.desk #demo #stepNo{background:#e9efff;color:var(--active);font-weight:650;font-variant-numeric:tabular-nums}
+body.desk #demo.alt #stepNo{background:#fff1e6}
+body.desk #demo #handoff{color:#375485;background:#eef4ff}
+body.desk #demo #pathHint{color:#677995;border-top:1px solid #e6ebf3;padding-top:.9em}
+body.desk #demo.sideBy #insight{border-top:3px solid var(--active)!important}
+body.desk #demo .actions{gap:7px}
+body.desk #demo #slider{appearance:none;height:5px;background:linear-gradient(to right,var(--active) var(--played),#d5deed var(--played));border:0;border-radius:5px;cursor:pointer}
+body.desk #slider::-webkit-slider-thumb{appearance:none;border:3px solid white;box-shadow:0 0 0 1px #a4b7e6,0 2px 6px #182a551f;background:var(--active);height:16px;width:16px;border-radius:50%}
+body.desk #page #result,.desk #page .intro{background:#e9effc;color:#344f81;border-color:var(--blue)}
+.desk #page #next{background:var(--blue)}
+.desk #page .bits h3{color:#2449a8}
+.desk #page .bits{border-color:#ccd9f6}
+.desk #page .bits h3:before{background:#4164d3}
+@media(max-height:630px),(max-width:1110px){
+body.desk #demo#demo{gap:5px 9px}
+body.desk #demo#demo .triplet>div{padding:2px}
+body.desk #demo #graph{padding:5px}
+body.desk #demo #parties b{padding:3px 0}
+body.desk #page{padding-top:6px}
+body.desk #page>.lead{margin-bottom:6px}
+body.desk #demo .actions{gap:3px}
+body.desk #demo .actions button:before,body.desk #demo .actions button:after{display:none}
+}
+body.desk #demo#demo #slider{height:5px;align-self:center;box-shadow:none}
+body.desk #demo#demo #slider:focus-visible{outline:3px solid #a4bbfc;outline-offset:4px}
+body.desk #demo .cue{border-radius:0!important}
+body.desk #demo #seq .cue span{line-height:1.05}
+body.desk #demo.sideBy .mapArea{position:relative}
+body.desk #demo.sideBy .mapArea .over{position:absolute;display:block;top:0;left:0;right:0;padding:11px 14px;font-size:clamp(13px,.96vw,20px);font-weight:500;color:#adbfe0;line-height:1.3;pointer-events:none}
+body.desk #demo.sideBy .mapArea #route{color:#e4edff;float:right}
+body.desk #demo.sideBy #graph{padding-top:clamp(38px,2.7vw,56px);padding-bottom:14px}
+.desk #demo #seq .cue i{border-radius:0}
+.desk #demo .node{transition:opacity .2s}
+.desk #demo button:focus-visible,.desk header button:focus-visible{outline:2px solid #698df4;outline-offset:2px}
+body.desk #demo #seq .cue:not(.current):hover{background:#f0f5fe}
+body.desk #demo .cue.current em{font-weight:600}
+body.desk #demo.sideBy #hintStep{font-size:.85em}
+body.desk #demo #graph .node.hot.recipient rect{stroke-width:1.2}
+body.desk #demo #seq .cue:not(.current):not(.detour) span{background:white}
+@media(min-width:1450px){body.desk #demo.sideBy #insight #stepDeep{line-height:1.66}}
+body.desk #demo #seq .cue span{line-height:1.23}body.desk #demo #seq .cue.tight span{line-height:1.13}
 </style>
 <div id="veil"></div><aside><strong><b>DSH</b>　系统架构<button id="close">收起</button></strong><div id="count"></div><input type="search" placeholder="搜课程、概念或案例" aria-label="查找课程" id="search"><nav id="nav"></nav></aside>
 <main><header><button class="pcOnly" id="catalog"></button><button id="open">☰ 目录</button><div><b id="num"></b> <span id="label"></span></div><button class="pcOnly" id="readerBtn">课后拓展</button><button id="study">综合案例</button><button id="mark"></button><button id="full">全屏</button><i id="line"></i></header><article id="page"></article></main>
@@ -399,7 +520,7 @@ function fillRows(){
  $('parties').innerHTML=roles.map((r,k)=>'<b class="'+(k===a||k===b?'lit':'')+'">'+r+'</b>').join('')
  $('seq').innerHTML=list.map((ev,n)=>{
   const [x,y,t]=act(n),u=x===y?x:Math.min(x,y)
-  return '<button class="event cue '+(n===step?'current ':'')+(diverted&&n>=cut?'detour':'')+'" data-j="'+n+'" aria-label="'+roles[x]+'到'+roles[y]+'，'+t+'"><span>'+fmt(n+1)+'　'+t+'</span><i class="'+(x>y||x===y&&x===3?'rev ':'')+(x===y?'self':'')+'" style="left:'+((u+.5)*25-(x===y&&x===3?10:0))+'%;width:'+(x===y?10:Math.abs(x-y)*25)+'%"></i></button>'
+  return '<button class="event cue '+(n===step?'current ':'')+(diverted&&n>=cut?'detour':'')+'" data-j="'+n+'" aria-label="'+roles[x]+'到'+roles[y]+'，'+t+'"><span>'+(desktop()?'<em>'+fmt(n+1)+'</em>':fmt(n+1)+'　')+t+'</span><i class="'+(x>y||x===y&&x===3?'rev ':'')+(x===y?'self':'')+'" style="left:'+((u+.5)*25-(x===y&&x===3?10:0))+'%;width:'+(x===y?10:Math.abs(x-y)*25)+'%"></i></button>'
  }).join('')
  $('seq').querySelectorAll('.cue').forEach(r=>r.onclick=()=>gotoStep(+r.dataset.j))
  fitView()
@@ -409,7 +530,7 @@ function fitView(){
  const seq=$('seq'),panel=$('graph'),svg=panel.querySelector('svg')
  if(!svg)return
  const h=seq.clientHeight/eventsNow().length
- let fs=Math.max(12,Math.min(desktop()&&!expanded?Math.max(16,Math.min(innerWidth*.0145,28)):26,h*.52,seq.clientWidth/17.5))
+ let fs=Math.max(12,Math.min(desktop()&&!expanded?Math.max(15,Math.min(innerWidth*.0126,25)):26,h*.52,seq.clientWidth/17.5))
  for(const row of seq.children){
  row.style.fontSize=fs+'px'
  row.classList.toggle('tight',h<29)
@@ -480,7 +601,7 @@ function readingTime(){
 
 function highlight(){
  const [roles,main,cut,alt,parts,files,fields]=specs[i]
- const [a,b,title]=act(step),same=a===b,branch=diverted&&step>=cut,all=eventsNow(),color=branch?'#ff9959':'#ffda78'
+ const [a,b,title]=act(step),same=a===b,branch=diverted&&step>=cut,all=eventsNow(),color=branch?'#ff9959':desktop()?'#93bcff':'#ffda78'
  if(desktop())fitDesk()
  $('stepNo').textContent=fmt(step+1)+' / '+fmt(all.length)
  $('noteTitle').textContent=title
@@ -517,7 +638,7 @@ function highlight(){
  svg+='<path id="activeLink" d="'+d+'" fill="none" stroke="'+color+'" stroke-width="3.5" marker-end="url(#ar0)"/><circle fill="white" r="4.8"><animateMotion dur="'+(playing?'1.45s':'0.85s')+'" repeatCount="'+(playing?'indefinite':'1')+'" fill="freeze" path="'+d+'"/></circle>'
  roles.forEach((name,k)=>{
  let [x,y]=pts[k],on=k===a||k===b,fill=k===b?color:k===a?'#8cf2ce':'#23555a'
- svg+='<g class="node '+(on?'hot':'')+'" tabindex="0" role="button" aria-label="跳至'+name+'参与的步骤" data-a="'+k+'">'+box(x-w/2,y-h/2,w,h,10,fill)+txt(x,y-3,name,17,on?'#0e3836':'#edf9f6')+txt(x,y+17,fields[k],14,on?'#24534e':'#bcdbd8')+'</g>'
+ svg+='<g class="node '+(on?'hot':'')+(k===b?' recipient':'')+'" tabindex="0" role="button" aria-label="跳至'+name+'参与的步骤" data-a="'+k+'">'+box(x-w/2,y-h/2,w,h,10,fill)+txt(x,y-3,name,17,on?'#0e3836':'#edf9f6')+txt(x,y+17,fields[k],14,on?'#24534e':'#bcdbd8')+'</g>'
  })
  $('graph').innerHTML=svg+'</svg>'
  $('graph').querySelectorAll('.node').forEach(el=>{
@@ -539,7 +660,7 @@ function highlight(){
  $('counter').textContent=fmt(step+1)+' / '+fmt(all.length)
  $('prevStep').disabled=step===0;$('nextStep').disabled=step===all.length-1
  $('normal').setAttribute('aria-pressed',!diverted);$('other').setAttribute('aria-pressed',diverted)
- $('slider').max=all.length-1;$('slider').value=step
+ $('slider').max=all.length-1;$('slider').value=step;$('slider').style.setProperty('--played',100*step/(all.length-1)+'%')
 
  $('result').textContent=specs[i][7]
  sequence()
@@ -669,7 +790,7 @@ function fitDesk(){
  document.body.classList.toggle('desk',pc)
  document.body.classList.toggle('fold',pc&&folded)
  if(pc&&innerWidth>980)drawer(false)
- $('catalog').textContent=folded?'☰ 展开目录':'☰ 收起目录'
+ $('catalog').textContent=folded?'☰ 展开目录':'☰ 目录'
  $('label').textContent=pc?data[i][1]:'　'+groups[Math.floor(i/6)][0]
  if(pc&&!expanded){
   const head=document.querySelector('header'),page=$('page'),lead=page.querySelector('.lead')
